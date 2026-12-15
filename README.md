@@ -15,7 +15,7 @@ paired accessories. No iPhone app is needed for notifications.
 | 3 | iPhone companion app (Swift, CoreBluetooth): Find my iPhone ↔ Find my watch, watch battery; built in the cloud, installed with SideStore | **Implemented: not yet compiled (needs the GitHub cloud build) or device-tested** |
 | 4a | Find my iPhone ↔ Find my watch | **Implemented: needs device testing** |
 | 4b | Health → Apple Health: heart rate, steps, distance | **Implemented: needs device testing** |
-| 4c | Contacts, camera shutter | Planned |
+| 4c | Contacts (iPhone → watch) and camera remote (watch shutter for the iPhone camera) | **Implemented: needs device testing** |
 
 ## How the link works
 
@@ -70,10 +70,21 @@ Each packet is one message, `[type][payload]`:
 | `0x32` | watch → phone | Health sync done: `lastId` u32, `more` u8 |
 | `0x33` | phone → watch | Health ack: records ≤ `lastId` are in Apple Health (watch deletes them) |
 | `0x34` | watch → phone | Health data available (wakes the iPhone app to sync) |
+| `0x40` | phone → watch | Contacts begin: `syncId` u32, total bytes u32 |
+| `0x41` | phone → watch | Contacts chunk: `syncId` u32, offset u32, bytes |
+| `0x42` | phone → watch | Contacts end: `syncId` u32, CRC-32 u32 (watch saves only if it matches) |
+| `0x43` | watch → phone | Contacts state: CRC-32 of the watch's copy (0 = none); phone resends if different |
+| `0x50` | phone → watch | Camera state: open u8 |
+| `0x51` | watch → phone | Camera shutter: delay seconds u8 |
+| `0x52` | phone → watch | Camera result: saved u8 |
+| `0x53` | watch → phone | Camera switch (front/back) |
 
 All integers are little-endian. The record types are 1 = heart rate (bpm), 2 = steps, and
 3 = distance (m). Each HealthKit sample gets the sync identifier `wristlink.<epoch>.<id>`, so
 re-sent records never duplicate.
+
+The contacts blob is UTF-8 text with one contact per line:
+`name \t label \u001F number \t label \u001F number …`.
 
 ## Code map (`wear/`)
 
@@ -86,6 +97,8 @@ re-sent records never duplicate.
 | `ble/IphoneLink.kt` | Advertising, incoming connection, ANCS subscribe, notification pipeline |
 | `companion/` | Wristlink protocol and the GATT server the iPhone app talks to |
 | `health/` | Health Services passive monitoring → local SQLite queue → sync to iPhone |
+| `contacts/` | Contacts blob format and storage (verified with CRC-32, saved atomically) |
+| `ui/ContactsScreen.kt`, `ui/CameraScreen.kt` | Contact list and details; remote shutter with 3 s timer |
 | `notify/WatchRinger.kt` | Rings and vibrates the watch for "Find my watch" |
 | `ams/Ams.kt` | UUIDs and constants from Apple's AMS spec |
 | `ams/AmsProtocol.kt` | Entity Update parsing, registrations, `MediaState` (unit-tested) |
@@ -130,6 +143,10 @@ To debug: `adb logcat -s IphoneLink`.
 - **Health**: no sleep data. Health Services doesn't provide it, and Samsung's sensor SDK needs
   partner approval. Heart rate is recorded only as often as the watch measures it (see the Samsung
   Health heart-rate setting). Data waits on the watch for up to 14 days if the iPhone is away.
+- **Contacts**: names and numbers only, and read-only on the watch. Tapping a number dials only on
+  watches with their own mobile service (LTE); a paired iPhone can't be told to place a call.
+- **Camera remote**: iOS allows the camera only while the iPhone app is on screen, so open
+  *Camera remote* on the iPhone first. Bluetooth is too slow for a live preview on the watch.
 - **Calls**: you can see, accept or decline incoming calls. Call *audio* stays on the iPhone.
 - Advertising with the ANCS solicitation needs Wear OS 4+ (API 31). On Wear OS 3 the watch will not
   show up in iOS Bluetooth settings until the companion app (step 3) exists.

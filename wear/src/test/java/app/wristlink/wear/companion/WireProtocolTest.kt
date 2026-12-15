@@ -19,6 +19,15 @@ class WireProtocolTest {
             WireMessage.HealthAck(99),
             WireMessage.HealthDataAvailable,
             WireMessage.HealthBatch(0xCAFEBABEL, emptyList()),
+            WireMessage.ContactsBegin(42, 100_000),
+            WireMessage.ContactsChunk(42, 180, byteArrayOf(1, 2, 3)),
+            WireMessage.ContactsChunk(42, 0, byteArrayOf()),
+            WireMessage.ContactsEnd(42, 0xFFFFFFFFL),
+            WireMessage.ContactsState(0),
+            WireMessage.CameraState(open = true),
+            WireMessage.CameraShutter(3),
+            WireMessage.CameraResult(ok = false),
+            WireMessage.CameraSwitch,
             WireMessage.HealthBatch(
                 7,
                 listOf(
@@ -49,6 +58,14 @@ class WireProtocolTest {
                 0x00, 0x00, 0x80.toByte(), 0x3F, // 1.0f
             ),
             bytes,
+        )
+    }
+
+    @Test
+    fun encodesContactsChunk() {
+        assertArrayEquals(
+            byteArrayOf(0x41, 0x2A, 0, 0, 0, 0x10, 0, 0, 0, 0x61, 0x62),
+            WireMessage.ContactsChunk(42, 16, "ab".toByteArray()).encode(),
         )
     }
 

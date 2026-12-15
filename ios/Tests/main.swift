@@ -1,5 +1,5 @@
 // Protocol checks run on the macOS CI runner:
-//   swiftc Wristlink/WireProtocol.swift Tests/main.swift -o wire-tests && ./wire-tests
+//   swiftc Wristlink/WireProtocol.swift Wristlink/ContactsCodec.swift Tests/main.swift -o wire-tests && ./wire-tests
 // The byte vectors match wear/src/test/.../WireProtocolTest.kt, so both sides agree on the format.
 import Foundation
 
@@ -20,6 +20,15 @@ let messages: [WireMessage] = [
     .healthAck(lastId: 99),
     .healthDataAvailable,
     .healthBatch(epoch: 0xCAFE_BABE, records: []),
+    .contactsBegin(syncId: 42, totalBytes: 100_000),
+    .contactsChunk(syncId: 42, offset: 180, data: Data([1, 2, 3])),
+    .contactsChunk(syncId: 42, offset: 0, data: Data()),
+    .contactsEnd(syncId: 42, crc32: 0xFFFF_FFFF),
+    .contactsState(crc32: 0),
+    .cameraState(open: true),
+    .cameraShutter(delaySeconds: 3),
+    .cameraResult(ok: false),
+    .cameraSwitch,
     .healthBatch(epoch: 7, records: [
         HealthRecord(id: 1, type: HealthRecord.heartRate, startEpochSeconds: 1_781_000_000, durationSeconds: 0, value: 72),
         HealthRecord(id: 2, type: HealthRecord.steps, startEpochSeconds: 1_781_000_060, durationSeconds: 60, value: 103),
@@ -51,6 +60,21 @@ let full = WireMessage.healthBatch(epoch: 1, records: [
     HealthRecord(id: 1, type: 1, startEpochSeconds: 1, durationSeconds: 0, value: 60),
 ]).encode()
 check(WireMessage.decode(full.dropLast()) == nil, "truncated batch")
+
+// Same vectors as the Kotlin tests (encodesContactsChunk, ContactsCodecTest).
+check([UInt8](WireMessage.contactsChunk(syncId: 42, offset: 16, data: Data("ab".utf8)).encode())
+      == [0x41, 0x2A, 0, 0, 0, 0x10, 0, 0, 0, 0x61, 0x62], "contacts chunk bytes")
+let contactsBlob = ContactsCodec.encode([
+    ContactEntry(name: "Alice Ångström", phones: [PhoneEntry(label: "mobile", number: "+1 555 0100"),
+                                                  PhoneEntry(label: "Home", number: "555-0199")]),
+    ContactEntry(name: "Bob", phones: [PhoneEntry(label: "", number: "07700 900123")]),
+    ContactEntry(name: "No Number", phones: []),
+])
+check(contactsBlob == Data("Alice Ångström\tmobile\u{1F}+1 555 0100\tHome\u{1F}555-0199\nBob\t\u{1F}07700 900123\nNo Number".utf8),
+      "contacts blob")
+check(ContactsCodec.clean("Tab\tName\r\n") == "Tab Name", "clean separators")
+check(CRC32.checksum(Data("123456789".utf8)) == 0xCBF4_3926, "crc32 check value")
+check(CRC32.checksum(Data()) == 0, "crc32 empty")
 
 if failures > 0 {
     print("\(failures) check(s) failed")

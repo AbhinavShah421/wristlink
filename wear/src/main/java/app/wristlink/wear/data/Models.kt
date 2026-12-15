@@ -2,6 +2,7 @@ package app.wristlink.wear.data
 
 import app.wristlink.wear.ams.MediaState
 import app.wristlink.wear.ancs.Ancs
+import app.wristlink.wear.contacts.Contact
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -42,6 +43,9 @@ data class IphoneNotification(
         }
     }
 }
+
+/** Outcome of the last remote shutter press. */
+data class PhotoResult(val ok: Boolean, val atMillis: Long)
 
 sealed interface LinkState {
     data object Stopped : LinkState
@@ -97,6 +101,29 @@ class LinkStore {
 
     private val _watchRinging = MutableStateFlow(false)
     val watchRinging: StateFlow<Boolean> = _watchRinging.asStateFlow()
+
+    private val _contacts = MutableStateFlow<List<Contact>>(emptyList())
+    val contacts: StateFlow<List<Contact>> = _contacts.asStateFlow()
+
+    fun setContacts(contacts: List<Contact>) {
+        _contacts.value = contacts
+    }
+
+    private val _cameraOpen = MutableStateFlow(false)
+
+    /** True while the iPhone app's Camera remote screen is open. */
+    val cameraOpen: StateFlow<Boolean> = _cameraOpen.asStateFlow()
+
+    private val _photoResult = MutableStateFlow<PhotoResult?>(null)
+    val photoResult: StateFlow<PhotoResult?> = _photoResult.asStateFlow()
+
+    fun setCameraOpen(open: Boolean) {
+        _cameraOpen.value = open
+    }
+
+    fun setPhotoResult(ok: Boolean) {
+        _photoResult.value = PhotoResult(ok, System.currentTimeMillis())
+    }
 
     private val _healthPending = MutableStateFlow(0L)
 

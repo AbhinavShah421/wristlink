@@ -5,6 +5,8 @@ struct ContentView: View {
     @ObservedObject var link: WatchLink
     @ObservedObject var ringer: PhoneRinger
     @ObservedObject var health: HealthSync
+    @ObservedObject var contacts: ContactsSync
+    @State private var showCamera = false
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -70,14 +72,34 @@ struct ContentView: View {
                 }
 
                 Section {
+                    Toggle("Sync contacts to watch", isOn: $contacts.isEnabled)
+                    if !contacts.status.isEmpty {
+                        Text(contacts.status).font(.footnote).foregroundColor(.secondary)
+                    }
+                } header: {
+                    Text("Contacts")
+                } footer: {
+                    Text("Names and phone numbers only. Turning this off removes them from the watch.")
+                }
+
+                Section {
+                    Button("Camera remote") { showCamera = true }
+                } footer: {
+                    Text("Opens the camera here; press the shutter on the watch. Photos are saved to your library.")
+                }
+
+                Section {
                     Button("Forget watch", role: .destructive) { link.forget() }
                 } footer: {
-                    Text("Notifications and music controls work without this app; it adds Find my watch / Find my iPhone and Apple Health sync.")
+                    Text("Notifications and music controls work without this app; it adds Find my watch / Find my iPhone, Apple Health sync, contacts and a camera remote.")
                 }
             }
             .navigationTitle("Wristlink")
         }
         .navigationViewStyle(.stack)
+        .fullScreenCover(isPresented: $showCamera) {
+            CameraView(camera: app.camera)
+        }
         .onChange(of: scenePhase) { phase in
             guard phase == .active else { return }
             health.refreshAuthorization()

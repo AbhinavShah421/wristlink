@@ -53,6 +53,7 @@ fun HomeScreen(
     healthGranted: Boolean,
     healthBackgroundGranted: Boolean,
     healthPending: Long,
+    contactCount: Int,
     lastError: String?,
     permissionsGranted: Boolean,
     hasPairedIphone: Boolean,
@@ -62,6 +63,8 @@ fun HomeScreen(
     onStopWatchRinging: () -> Unit,
     onGrantHealth: () -> Unit,
     onGrantHealthBackground: () -> Unit,
+    onOpenContacts: () -> Unit,
+    onOpenCamera: () -> Unit,
     onAction: (uid: Long, actionId: Int) -> Unit,
     onForget: () -> Unit,
 ) {
@@ -126,6 +129,32 @@ fun HomeScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         },
+                        colors = ChipDefaults.secondaryChipColors(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+
+            if (contactCount > 0) {
+                item {
+                    Chip(
+                        onClick = onOpenContacts,
+                        icon = { Icon(painterResource(R.drawable.ic_contacts), contentDescription = null) },
+                        label = { Text(stringResource(R.string.contacts)) },
+                        secondaryLabel = { Text(pluralStringResource(R.plurals.contacts_count, contactCount, contactCount)) },
+                        colors = ChipDefaults.secondaryChipColors(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+
+            if (companionConnected) {
+                item {
+                    Chip(
+                        onClick = onOpenCamera,
+                        icon = { Icon(painterResource(R.drawable.ic_camera), contentDescription = null) },
+                        label = { Text(stringResource(R.string.camera_remote)) },
+                        secondaryLabel = { Text(stringResource(R.string.camera_remote_hint)) },
                         colors = ChipDefaults.secondaryChipColors(),
                         modifier = Modifier.fillMaxWidth(),
                     )

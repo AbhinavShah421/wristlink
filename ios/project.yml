@@ -36,6 +36,9 @@ targets:
         NSBluetoothAlwaysUsageDescription: Wristlink connects to your Wear OS watch over Bluetooth.
         NSHealthUpdateUsageDescription: Wristlink saves heart rate, steps and distance from your watch to Apple Health.
         NSHealthShareUsageDescription: Wristlink only writes watch data to Apple Health; it does not read your health data.
+        NSContactsUsageDescription: Wristlink copies names and phone numbers to your watch when you turn on contact sync.
+        NSCameraUsageDescription: Wristlink shows the camera so you can take photos with your watch as the shutter.
+        NSPhotoLibraryAddUsageDescription: Wristlink saves photos taken with the watch shutter to your library.
         UIRequiresFullScreen: true
         UIBackgroundModes:
           - bluetooth-central

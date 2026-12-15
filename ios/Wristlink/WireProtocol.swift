@@ -34,6 +34,17 @@ enum WireMessage: Equatable {
     case healthSyncDone(lastId: UInt32, more: Bool)
     case healthAck(lastId: UInt32)
     case healthDataAvailable
+    case contactsBegin(syncId: UInt32, totalBytes: UInt32)
+    case contactsChunk(syncId: UInt32, offset: UInt32, data: Data)
+    case contactsEnd(syncId: UInt32, crc32: UInt32)
+    case contactsState(crc32: UInt32)
+    case cameraState(open: Bool)
+    case cameraShutter(delaySeconds: UInt8)
+    case cameraResult(ok: Bool)
+    case cameraSwitch
+
+    /// type(1) + syncId(4) + offset(4)
+    static let contactsChunkHeader = 9
 
     private static let findStart: UInt8 = 0x10
     private static let findStop: UInt8 = 0x11
@@ -45,6 +56,14 @@ enum WireMessage: Equatable {
     private static let healthAckType: UInt8 = 0x33
     private static let healthDataAvailableType: UInt8 = 0x34
     private static let healthRecordSize = 15
+    private static let contactsBeginType: UInt8 = 0x40
+    private static let contactsChunkType: UInt8 = 0x41
+    private static let contactsEndType: UInt8 = 0x42
+    private static let contactsStateType: UInt8 = 0x43
+    private static let cameraStateType: UInt8 = 0x50
+    private static let cameraShutterType: UInt8 = 0x51
+    private static let cameraResultType: UInt8 = 0x52
+    private static let cameraSwitchType: UInt8 = 0x53
 
     func encode() -> Data {
         var w = ByteWriter()
@@ -79,6 +98,33 @@ enum WireMessage: Equatable {
             w.u32(lastId)
         case .healthDataAvailable:
             w.u8(Self.healthDataAvailableType)
+        case let .contactsBegin(syncId, totalBytes):
+            w.u8(Self.contactsBeginType)
+            w.u32(syncId)
+            w.u32(totalBytes)
+        case let .contactsChunk(syncId, offset, chunk):
+            w.u8(Self.contactsChunkType)
+            w.u32(syncId)
+            w.u32(offset)
+            w.bytes(chunk)
+        case let .contactsEnd(syncId, crc):
+            w.u8(Self.contactsEndType)
+            w.u32(syncId)
+            w.u32(crc)
+        case let .contactsState(crc):
+            w.u8(Self.contactsStateType)
+            w.u32(crc)
+        case let .cameraState(open):
+            w.u8(Self.cameraStateType)
+            w.u8(open ? 1 : 0)
+        case let .cameraShutter(delay):
+            w.u8(Self.cameraShutterType)
+            w.u8(delay)
+        case let .cameraResult(ok):
+            w.u8(Self.cameraResultType)
+            w.u8(ok ? 1 : 0)
+        case .cameraSwitch:
+            w.u8(Self.cameraSwitchType)
         }
         return w.data
     }
@@ -116,6 +162,29 @@ enum WireMessage: Equatable {
             return .healthAck(lastId: lastId)
         case healthDataAvailableType:
             return .healthDataAvailable
+        case contactsBeginType:
+            guard let syncId = r.u32(), let total = r.u32() else { return nil }
+            return .contactsBegin(syncId: syncId, totalBytes: total)
+        case contactsChunkType:
+            guard let syncId = r.u32(), let offset = r.u32() else { return nil }
+            return .contactsChunk(syncId: syncId, offset: offset, data: r.rest())
+        case contactsEndType:
+            guard let syncId = r.u32(), let crc = r.u32() else { return nil }
+            return .contactsEnd(syncId: syncId, crc32: crc)
+        case contactsStateType:
+            guard let crc = r.u32() else { return nil }
+            return .contactsState(crc32: crc)
+        case cameraStateType:
+            guard let open = r.u8() else { return nil }
+            return .cameraState(open: open != 0)
+        case cameraShutterType:
+            guard let delay = r.u8() else { return nil }
+            return .cameraShutter(delaySeconds: delay)
+        case cameraResultType:
+            guard let ok = r.u8() else { return nil }
+            return .cameraResult(ok: ok != 0)
+        case cameraSwitchType:
+            return .cameraSwitch
         default:
             return nil // unknown types are ignored so newer watches stay compatible
         }
@@ -126,6 +195,8 @@ struct ByteWriter {
     private(set) var data = Data()
 
     mutating func u8(_ v: UInt8) { data.append(v) }
+
+    mutating func bytes(_ d: Data) { data.append(d) }
 
     mutating func u16(_ v: UInt16) {
         data.append(UInt8(v & 0xFF))
@@ -144,6 +215,12 @@ struct ByteReader {
     init(_ data: Data) { bytes = [UInt8](data) }
 
     var remaining: Int { bytes.count - pos }
+
+    /// Everything not read yet.
+    mutating func rest() -> Data {
+        defer { pos = bytes.count }
+        return Data(bytes[pos...])
+    }
 
     mutating func u8() -> UInt8? {
         guard pos < bytes.count else { return nil }

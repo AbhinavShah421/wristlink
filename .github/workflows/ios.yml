@@ -18,7 +18,7 @@ jobs:
       - name: Wire protocol tests (must match the watch's Kotlin tests)
         working-directory: ios
         run: |
-          swiftc Wristlink/WireProtocol.swift Tests/main.swift -o wire-tests
+          swiftc Wristlink/WireProtocol.swift Wristlink/ContactsCodec.swift Tests/main.swift -o wire-tests
           ./wire-tests
 
       - name: Install XcodeGen

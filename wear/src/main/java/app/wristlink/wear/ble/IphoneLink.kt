@@ -33,6 +33,7 @@ import app.wristlink.wear.companion.Wristlink
 import app.wristlink.wear.data.IphoneNotification
 import app.wristlink.wear.data.LinkState
 import app.wristlink.wear.data.LinkStore
+import app.wristlink.wear.contacts.ContactsRepository
 import app.wristlink.wear.health.HealthDb
 import app.wristlink.wear.notify.WatchNotifier
 import app.wristlink.wear.notify.WatchRinger
@@ -76,6 +77,7 @@ class IphoneLink(
     private val store: LinkStore,
     private val notifier: WatchNotifier,
     private val healthDb: HealthDb,
+    private val contacts: ContactsRepository,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
     private val btManager = context.getSystemService(BluetoothManager::class.java)
@@ -145,6 +147,7 @@ class IphoneLink(
             prefs.edit { remove(KEY_ADDRESS) }
             sessionJob?.cancelAndJoin()
             store.clear()
+            contacts.clear()
             notifier.cancelAll()
             if (running) {
                 startAdvertising()
@@ -196,6 +199,15 @@ class IphoneLink(
         scope.launch { companion.send(WireMessage.FindDeviceStop) }
     }
 
+    /** Presses the shutter of the iPhone app's Camera remote, after [delaySeconds]. */
+    fun takePhoto(delaySeconds: Int) {
+        scope.launch { companion.send(WireMessage.CameraShutter(delaySeconds)) }
+    }
+
+    fun switchCamera() {
+        scope.launch { companion.send(WireMessage.CameraSwitch) }
+    }
+
     // ---------------------------------------------------------------- Wristlink iPhone app
 
     private val companionSeen get() = prefs.getBoolean(KEY_COMPANION_SEEN, false)
@@ -206,9 +218,13 @@ class IphoneLink(
             if (!companionSeen) prefs.edit { putBoolean(KEY_COMPANION_SEEN, true) }
             // The app has found us; no need to keep advertising while connected.
             if (store.state.value is LinkState.Connected) stopAdvertising()
-            scope.launch { companion.send(watchStatus()) }
+            scope.launch {
+                companion.send(watchStatus())
+                companion.send(WireMessage.ContactsState(contacts.crc)) // phone resends if out of date
+            }
         } else {
             store.setFindingIphone(false)
+            store.setCameraOpen(false)
         }
     }
 
@@ -226,9 +242,18 @@ class IphoneLink(
                 healthDb.pruneOld(System.currentTimeMillis() / 1000)
                 store.setHealthPending(healthDb.pendingCount())
             }
+            is WireMessage.ContactsBegin -> contacts.begin(message.syncId, message.totalBytes)
+            is WireMessage.ContactsChunk -> contacts.chunk(message.syncId, message.offset, message.data)
+            is WireMessage.ContactsEnd -> {
+                contacts.end(message.syncId, message.crc32)
+                scope.launch { companion.send(WireMessage.ContactsState(contacts.crc)) }
+            }
+            is WireMessage.CameraState -> store.setCameraOpen(message.open)
+            is WireMessage.CameraResult -> store.setPhotoResult(message.ok)
             // watch → phone only
             is WireMessage.WatchStatus, is WireMessage.HealthBatch, is WireMessage.HealthSyncDone,
-            WireMessage.HealthDataAvailable -> Unit
+            WireMessage.HealthDataAvailable, is WireMessage.ContactsState, is WireMessage.CameraShutter,
+            WireMessage.CameraSwitch -> Unit
         }
     }
 

@@ -32,4 +32,15 @@
     <string name="health_background">Allow heart rate all the time</string>
     <string name="health_background_hint">Choose “Allow all the time” on the next screen</string>
     <string name="health_synced">Health data synced</string>
+    <string name="contacts">Contacts</string>
+    <string name="contacts_no_phone">No phone number</string>
+    <string name="contacts_call_hint">Tap a number to call (watches with their own mobile service)</string>
+    <string name="camera_remote">Camera remote</string>
+    <string name="camera_remote_hint">Shutter for the iPhone camera</string>
+    <string name="camera_open_on_iphone">Open Camera remote in the Wristlink iPhone app</string>
+    <string name="camera_shutter">Take photo</string>
+    <string name="camera_timer">3 s timer</string>
+    <string name="camera_switch">Switch camera</string>
+    <string name="camera_saved">Photo saved to iPhone</string>
+    <string name="camera_failed">Photo failed</string>
 </resources>

@@ -53,6 +53,36 @@ sealed interface WireMessage {
     /** Watch → phone: new health data was recorded; the phone may sync. */
     data object HealthDataAvailable : WireMessage
 
+    /** Phone → watch: a contacts transfer of [totalBytes] (see ContactsCodec) is starting. */
+    data class ContactsBegin(val syncId: Long, val totalBytes: Long) : WireMessage
+
+    /** Phone → watch: part of the contacts blob, placed at [offset]. */
+    class ContactsChunk(val syncId: Long, val offset: Long, val data: ByteArray) : WireMessage {
+        override fun equals(other: Any?) = other is ContactsChunk && other.syncId == syncId &&
+            other.offset == offset && other.data.contentEquals(data)
+
+        override fun hashCode() = (syncId * 31 + offset).hashCode() * 31 + data.contentHashCode()
+        override fun toString() = "ContactsChunk(syncId=$syncId, offset=$offset, ${data.size} bytes)"
+    }
+
+    /** Phone → watch: transfer complete; [crc32] of the whole blob. */
+    data class ContactsEnd(val syncId: Long, val crc32: Long) : WireMessage
+
+    /** Watch → phone: CRC-32 of the contacts the watch has (0 = none). The phone resends if different. */
+    data class ContactsState(val crc32: Long) : WireMessage
+
+    /** Phone → watch: the iPhone app's camera screen opened or closed. */
+    data class CameraState(val open: Boolean) : WireMessage
+
+    /** Watch → phone: take a photo after [delaySeconds]. */
+    data class CameraShutter(val delaySeconds: Int) : WireMessage
+
+    /** Phone → watch: the photo was saved ([ok]) or failed. */
+    data class CameraResult(val ok: Boolean) : WireMessage
+
+    /** Watch → phone: switch between front and back camera. */
+    data object CameraSwitch : WireMessage
+
     fun encode(): ByteArray = when (this) {
         is HealthSyncRequest -> buffer(5).put(TYPE_HEALTH_SYNC_REQUEST).putU32(afterId).array()
         is HealthBatch -> {
@@ -73,6 +103,15 @@ sealed interface WireMessage {
         is HealthSyncDone -> buffer(6).put(TYPE_HEALTH_SYNC_DONE).putU32(lastId).put((if (more) 1 else 0).toByte()).array()
         is HealthAck -> buffer(5).put(TYPE_HEALTH_ACK).putU32(lastId).array()
         HealthDataAvailable -> byteArrayOf(TYPE_HEALTH_DATA_AVAILABLE)
+        is ContactsBegin -> buffer(9).put(TYPE_CONTACTS_BEGIN).putU32(syncId).putU32(totalBytes).array()
+        is ContactsChunk -> buffer(CONTACTS_CHUNK_HEADER + data.size)
+            .put(TYPE_CONTACTS_CHUNK).putU32(syncId).putU32(offset).put(data).array()
+        is ContactsEnd -> buffer(9).put(TYPE_CONTACTS_END).putU32(syncId).putU32(crc32).array()
+        is ContactsState -> buffer(5).put(TYPE_CONTACTS_STATE).putU32(crc32).array()
+        is CameraState -> byteArrayOf(TYPE_CAMERA_STATE, (if (open) 1 else 0).toByte())
+        is CameraShutter -> byteArrayOf(TYPE_CAMERA_SHUTTER, delaySeconds.coerceIn(0, 255).toByte())
+        is CameraResult -> byteArrayOf(TYPE_CAMERA_RESULT, (if (ok) 1 else 0).toByte())
+        CameraSwitch -> byteArrayOf(TYPE_CAMERA_SWITCH)
         FindDeviceStart -> byteArrayOf(TYPE_FIND_START)
         FindDeviceStop -> byteArrayOf(TYPE_FIND_STOP)
         StatusRequest -> byteArrayOf(TYPE_STATUS_REQUEST)
@@ -93,6 +132,17 @@ sealed interface WireMessage {
         const val TYPE_HEALTH_SYNC_DONE: Byte = 0x32
         const val TYPE_HEALTH_ACK: Byte = 0x33
         const val TYPE_HEALTH_DATA_AVAILABLE: Byte = 0x34
+        const val TYPE_CONTACTS_BEGIN: Byte = 0x40
+        const val TYPE_CONTACTS_CHUNK: Byte = 0x41
+        const val TYPE_CONTACTS_END: Byte = 0x42
+        const val TYPE_CONTACTS_STATE: Byte = 0x43
+        const val TYPE_CAMERA_STATE: Byte = 0x50
+        const val TYPE_CAMERA_SHUTTER: Byte = 0x51
+        const val TYPE_CAMERA_RESULT: Byte = 0x52
+        const val TYPE_CAMERA_SWITCH: Byte = 0x53
+
+        /** type(1) + syncId(4) + offset(4) */
+        const val CONTACTS_CHUNK_HEADER = 9
 
         /** type(1) + epoch(4) + count(1) */
         const val HEALTH_BATCH_HEADER = 6
@@ -126,6 +176,18 @@ sealed interface WireMessage {
                 TYPE_HEALTH_ACK -> if (b.size >= 5) HealthAck(read(b).getU32()) else null
                 TYPE_HEALTH_DATA_AVAILABLE -> HealthDataAvailable
                 TYPE_HEALTH_BATCH -> decodeBatch(b)
+                TYPE_CONTACTS_BEGIN -> if (b.size >= 9) read(b).let { ContactsBegin(it.getU32(), it.getU32()) } else null
+                TYPE_CONTACTS_CHUNK -> if (b.size >= CONTACTS_CHUNK_HEADER) {
+                    read(b).let { ContactsChunk(it.getU32(), it.getU32(), b.copyOfRange(CONTACTS_CHUNK_HEADER, b.size)) }
+                } else {
+                    null
+                }
+                TYPE_CONTACTS_END -> if (b.size >= 9) read(b).let { ContactsEnd(it.getU32(), it.getU32()) } else null
+                TYPE_CONTACTS_STATE -> if (b.size >= 5) ContactsState(read(b).getU32()) else null
+                TYPE_CAMERA_STATE -> if (b.size >= 2) CameraState(b[1].toInt() != 0) else null
+                TYPE_CAMERA_SHUTTER -> if (b.size >= 2) CameraShutter(b[1].toInt() and 0xFF) else null
+                TYPE_CAMERA_RESULT -> if (b.size >= 2) CameraResult(b[1].toInt() != 0) else null
+                TYPE_CAMERA_SWITCH -> CameraSwitch
                 else -> null // unknown types are ignored, so newer peers stay compatible
             }
         }

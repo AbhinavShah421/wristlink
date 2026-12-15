@@ -25,6 +25,12 @@ final class WatchLink: NSObject, ObservableObject {
     /// Called (main queue) each time the link to the watch app is ready.
     var onConnected: ((String) -> Void)?
 
+    /// Called (main queue) when the link to the watch drops.
+    var onDisconnected: (() -> Void)?
+
+    /// Largest single write the watch accepts (MTU − 3).
+    var maxWriteLength: Int { watch?.maximumWriteValueLength(for: .withoutResponse) ?? 20 }
+
     private static let restoreIdentifier = "app.wristlink.ios.central"
     private static let savedWatchKey = "watchIdentifier"
 
@@ -131,6 +137,7 @@ extension WatchLink: CBCentralManagerDelegate {
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral p: CBPeripheral, error: Error?) {
         toWatch = nil
+        onDisconnected?()
         reconnect(p)
     }
 
