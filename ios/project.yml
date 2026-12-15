@@ -34,6 +34,9 @@ targets:
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         NSBluetoothAlwaysUsageDescription: Wristlink connects to your Wear OS watch over Bluetooth.
+        NSHealthUpdateUsageDescription: Wristlink saves heart rate, steps and distance from your watch to Apple Health.
+        NSHealthShareUsageDescription: Wristlink only writes watch data to Apple Health; it does not read your health data.
+        UIRequiresFullScreen: true
         UIBackgroundModes:
           - bluetooth-central
           - audio

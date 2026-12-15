@@ -98,6 +98,15 @@ class LinkStore {
     private val _watchRinging = MutableStateFlow(false)
     val watchRinging: StateFlow<Boolean> = _watchRinging.asStateFlow()
 
+    private val _healthPending = MutableStateFlow(0L)
+
+    /** Health readings on the watch not yet confirmed saved in Apple Health. */
+    val healthPending: StateFlow<Long> = _healthPending.asStateFlow()
+
+    fun setHealthPending(count: Long) {
+        _healthPending.value = count
+    }
+
     fun setCompanionConnected(connected: Boolean) {
         _companionConnected.value = connected
     }

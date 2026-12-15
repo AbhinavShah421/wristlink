@@ -13,7 +13,9 @@ paired accessories. No iPhone app is needed for notifications.
 | 1 | iPhone notifications on the watch (ANCS), with actions and swipe-to-clear | **Implemented: needs real-device testing** |
 | 2 | Media controls: now playing, play/pause, skip, volume via buttons or bezel (AMS) | **Implemented: needs real-device testing** |
 | 3 | iPhone companion app (Swift, CoreBluetooth): Find my iPhone ↔ Find my watch, watch battery; built in the cloud, installed with SideStore | **Implemented: not yet compiled (needs the GitHub cloud build) or device-tested** |
-| 4 | Health → Apple Health, contacts, find-my-device, camera shutter | Planned |
+| 4a | Find my iPhone ↔ Find my watch | **Implemented: needs device testing** |
+| 4b | Health → Apple Health: heart rate, steps, distance | **Implemented: needs device testing** |
+| 4c | Contacts, camera shutter | Planned |
 
 ## How the link works
 
@@ -63,6 +65,15 @@ Each packet is one message, `[type][payload]`:
 | `0x11` | both | Find device: stop |
 | `0x20` | phone → watch | Status request |
 | `0x21` | watch → phone | Watch status: battery %, charging |
+| `0x30` | phone → watch | Health sync request: send records with id > `afterId` (u32) |
+| `0x31` | watch → phone | Health batch: `epoch` u32, count u8, then records of id u32, type u8, start u32 (Unix s), duration u16 (s), value f32 |
+| `0x32` | watch → phone | Health sync done: `lastId` u32, `more` u8 |
+| `0x33` | phone → watch | Health ack: records ≤ `lastId` are in Apple Health (watch deletes them) |
+| `0x34` | watch → phone | Health data available (wakes the iPhone app to sync) |
+
+All integers are little-endian. The record types are 1 = heart rate (bpm), 2 = steps, and
+3 = distance (m). Each HealthKit sample gets the sync identifier `wristlink.<epoch>.<id>`, so
+re-sent records never duplicate.
 
 ## Code map (`wear/`)
 
@@ -74,6 +85,7 @@ Each packet is one message, `[type][payload]`:
 | `ble/Bonding.kt` | Waits for pairing to finish |
 | `ble/IphoneLink.kt` | Advertising, incoming connection, ANCS subscribe, notification pipeline |
 | `companion/` | Wristlink protocol and the GATT server the iPhone app talks to |
+| `health/` | Health Services passive monitoring → local SQLite queue → sync to iPhone |
 | `notify/WatchRinger.kt` | Rings and vibrates the watch for "Find my watch" |
 | `ams/Ams.kt` | UUIDs and constants from Apple's AMS spec |
 | `ams/AmsProtocol.kt` | Entity Update parsing, registrations, `MediaState` (unit-tested) |
@@ -115,6 +127,9 @@ To debug: `adb logcat -s IphoneLink`.
 - **No replying to iMessage/SMS**: ANCS only exposes a positive and a negative action.
 - **Media**: AMS has no absolute volume or seek, only volume up/down steps and skip. Album art is not
   available over AMS; it will come with the companion app.
+- **Health**: no sleep data. Health Services doesn't provide it, and Samsung's sensor SDK needs
+  partner approval. Heart rate is recorded only as often as the watch measures it (see the Samsung
+  Health heart-rate setting). Data waits on the watch for up to 14 days if the iPhone is away.
 - **Calls**: you can see, accept or decline incoming calls. Call *audio* stays on the iPhone.
 - Advertising with the ANCS solicitation needs Wear OS 4+ (API 31). On Wear OS 3 the watch will not
   show up in iOS Bluetooth settings until the companion app (step 3) exists.

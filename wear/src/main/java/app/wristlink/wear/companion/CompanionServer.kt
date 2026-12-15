@@ -50,6 +50,12 @@ internal class CompanionServer(
     private val notifyMutex = Mutex()
 
     @Volatile
+    private var mtu = DEFAULT_MTU
+
+    /** Largest message that fits in one notification. */
+    val maxPayload get() = mtu - 3
+
+    @Volatile
     private var notificationSent: CompletableDeferred<Int>? = null
 
     private val callback = object : BluetoothGattServerCallback() {
@@ -117,6 +123,10 @@ internal class CompanionServer(
                 BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE
             }
             respond(device, requestId, BluetoothGatt.GATT_SUCCESS, value)
+        }
+
+        override fun onMtuChanged(device: BluetoothDevice, mtu: Int) {
+            this@CompanionServer.mtu = mtu
         }
 
         override fun onNotificationSent(device: BluetoothDevice, status: Int) {
@@ -196,5 +206,6 @@ internal class CompanionServer(
 
     private companion object {
         const val NOTIFY_TIMEOUT_MS = 2_000L
+        const val DEFAULT_MTU = 23
     }
 }

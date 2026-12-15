@@ -17,6 +17,15 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.VIBRATE" />
 
+    <!-- Health sync: heart rate, steps, distance via Wear OS Health Services -->
+    <uses-permission android:name="android.permission.BODY_SENSORS" />
+    <uses-permission android:name="android.permission.BODY_SENSORS_BACKGROUND" />
+    <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
+
+    <queries>
+        <package android:name="com.google.android.wearable.healthservices" />
+    </queries>
+
     <application
         android:name=".WristlinkApp"
         android:allowBackup="false"
@@ -45,6 +54,11 @@
             android:foregroundServiceType="connectedDevice" />
 
         <receiver android:name=".notify.ActionReceiver" android:exported="false" />
+
+        <service
+            android:name=".health.PassiveDataService"
+            android:exported="true"
+            android:permission="com.google.android.wearable.healthservices.permission.PASSIVE_DATA_BINDING" />
 
         <receiver android:name=".service.BootReceiver" android:exported="true">
             <intent-filter>

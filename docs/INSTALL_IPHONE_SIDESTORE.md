@@ -1,7 +1,8 @@
 # Install the Wristlink iPhone app with SideStore (no Mac)
 
 The iPhone app is **optional**. Notifications and music controls work without it. It adds
-**Find my iPhone / Find my watch** and shows the watch battery, and health sync will come later.
+**Find my iPhone / Find my watch**, shows the watch battery, and copies heart rate, steps and
+distance into **Apple Health**.
 
 Apple only lets you install apps it has signed. SideStore signs Wristlink with **your own free
 Apple ID**. The catch: the app must be refreshed every **7 days**. SideStore can do that on the
@@ -38,6 +39,18 @@ When Wristlink opens, allow **Bluetooth** and **Notifications**.
 2. Open Wristlink on the **watch**, then on the **iPhone**. The iPhone app should show
    *Connected* and the watch battery.
 3. Try **Find my watch** on the iPhone, and **Find my iPhone** on the watch.
+
+## Apple Health
+
+1. On the **watch**, open Wristlink and tap **Sync health to iPhone**. Allow the requests, then tap
+   **Allow heart rate all the time** and choose *Allow all the time*.
+2. On the **iPhone**, open Wristlink and tap **Connect Apple Health**. Turn on all categories.
+3. Readings arrive in batches (the watch collects them every few minutes). Open **Health › Browse
+   › Heart › Heart Rate › Show All Data** and look for source *Wristlink*.
+
+> **Not verified:** whether a *free* Apple ID allows the HealthKit permission when sideloading.
+> If **Connect Apple Health** shows an error about a missing entitlement, health sync needs the
+> paid developer account (TestFlight route). Everything else keeps working.
 
 ## Keeping it working
 

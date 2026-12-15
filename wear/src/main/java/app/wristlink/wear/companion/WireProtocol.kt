@@ -1,5 +1,7 @@
 package app.wristlink.wear.companion
 
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.UUID
 
 /**
@@ -33,7 +35,44 @@ sealed interface WireMessage {
     /** Watch → phone. */
     data class WatchStatus(val batteryPercent: Int, val charging: Boolean) : WireMessage
 
+    /** Phone → watch: send health records with id > [afterId]. */
+    data class HealthSyncRequest(val afterId: Long) : WireMessage
+
+    /**
+     * Watch → phone: a packet of health records. [epoch] identifies the watch's database, so
+     * record ids stay unique across app reinstalls.
+     */
+    data class HealthBatch(val epoch: Long, val records: List<HealthRecord>) : WireMessage
+
+    /** Watch → phone: sync finished up to [lastId]; [more] = call again for the rest. */
+    data class HealthSyncDone(val lastId: Long, val more: Boolean) : WireMessage
+
+    /** Phone → watch: records up to [lastId] are safely in Apple Health and can be deleted. */
+    data class HealthAck(val lastId: Long) : WireMessage
+
+    /** Watch → phone: new health data was recorded; the phone may sync. */
+    data object HealthDataAvailable : WireMessage
+
     fun encode(): ByteArray = when (this) {
+        is HealthSyncRequest -> buffer(5).put(TYPE_HEALTH_SYNC_REQUEST).putU32(afterId).array()
+        is HealthBatch -> {
+            require(records.size <= 255) { "too many records for one packet" }
+            buffer(HEALTH_BATCH_HEADER + records.size * HEALTH_RECORD_SIZE).apply {
+                put(TYPE_HEALTH_BATCH)
+                putU32(epoch)
+                put(records.size.toByte())
+                records.forEach { r ->
+                    putU32(r.id)
+                    put(r.type.toByte())
+                    putU32(r.startEpochSeconds)
+                    putShort(r.durationSeconds.coerceIn(0, 0xFFFF).toShort())
+                    putFloat(r.value)
+                }
+            }.array()
+        }
+        is HealthSyncDone -> buffer(6).put(TYPE_HEALTH_SYNC_DONE).putU32(lastId).put((if (more) 1 else 0).toByte()).array()
+        is HealthAck -> buffer(5).put(TYPE_HEALTH_ACK).putU32(lastId).array()
+        HealthDataAvailable -> byteArrayOf(TYPE_HEALTH_DATA_AVAILABLE)
         FindDeviceStart -> byteArrayOf(TYPE_FIND_START)
         FindDeviceStop -> byteArrayOf(TYPE_FIND_STOP)
         StatusRequest -> byteArrayOf(TYPE_STATUS_REQUEST)
@@ -49,6 +88,27 @@ sealed interface WireMessage {
         const val TYPE_FIND_STOP: Byte = 0x11
         const val TYPE_STATUS_REQUEST: Byte = 0x20
         const val TYPE_WATCH_STATUS: Byte = 0x21
+        const val TYPE_HEALTH_SYNC_REQUEST: Byte = 0x30
+        const val TYPE_HEALTH_BATCH: Byte = 0x31
+        const val TYPE_HEALTH_SYNC_DONE: Byte = 0x32
+        const val TYPE_HEALTH_ACK: Byte = 0x33
+        const val TYPE_HEALTH_DATA_AVAILABLE: Byte = 0x34
+
+        /** type(1) + epoch(4) + count(1) */
+        const val HEALTH_BATCH_HEADER = 6
+
+        /** id(4) + type(1) + start(4) + duration(2) + value(4) */
+        const val HEALTH_RECORD_SIZE = 15
+
+        /** How many health records fit in one notification of [maxPayload] bytes (MTU − 3). */
+        fun recordsPerPacket(maxPayload: Int): Int =
+            ((maxPayload - HEALTH_BATCH_HEADER) / HEALTH_RECORD_SIZE).coerceIn(1, 255)
+
+        private fun buffer(size: Int) = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN)
+
+        private fun ByteBuffer.putU32(v: Long): ByteBuffer = putInt((v and 0xFFFFFFFFL).toInt())
+
+        private fun ByteBuffer.getU32(): Long = int.toLong() and 0xFFFFFFFFL
 
         fun decode(b: ByteArray): WireMessage? {
             if (b.isEmpty()) return null
@@ -61,8 +121,49 @@ sealed interface WireMessage {
                 } else {
                     null
                 }
+                TYPE_HEALTH_SYNC_REQUEST -> if (b.size >= 5) HealthSyncRequest(read(b).getU32()) else null
+                TYPE_HEALTH_SYNC_DONE -> if (b.size >= 6) read(b).let { HealthSyncDone(it.getU32(), it.get().toInt() != 0) } else null
+                TYPE_HEALTH_ACK -> if (b.size >= 5) HealthAck(read(b).getU32()) else null
+                TYPE_HEALTH_DATA_AVAILABLE -> HealthDataAvailable
+                TYPE_HEALTH_BATCH -> decodeBatch(b)
                 else -> null // unknown types are ignored, so newer peers stay compatible
             }
         }
+
+        /** Reader positioned after the type byte. */
+        private fun read(b: ByteArray): ByteBuffer = ByteBuffer.wrap(b, 1, b.size - 1).order(ByteOrder.LITTLE_ENDIAN)
+
+        private fun decodeBatch(b: ByteArray): HealthBatch? {
+            if (b.size < HEALTH_BATCH_HEADER) return null
+            val r = read(b)
+            val epoch = r.getU32()
+            val count = r.get().toInt() and 0xFF
+            if (r.remaining() < count * HEALTH_RECORD_SIZE) return null
+            val records = List(count) {
+                HealthRecord(
+                    id = r.getU32(),
+                    type = r.get().toInt() and 0xFF,
+                    startEpochSeconds = r.getU32(),
+                    durationSeconds = r.short.toInt() and 0xFFFF,
+                    value = r.float,
+                )
+            }
+            return HealthBatch(epoch, records)
+        }
+    }
+}
+
+/** One health reading recorded on the watch. */
+data class HealthRecord(
+    val id: Long,
+    val type: Int,
+    val startEpochSeconds: Long,
+    val durationSeconds: Int,
+    val value: Float,
+) {
+    companion object {
+        const val HEART_RATE = 1 // beats per minute, instantaneous
+        const val STEPS = 2 // count over the interval
+        const val DISTANCE = 3 // meters over the interval
     }
 }

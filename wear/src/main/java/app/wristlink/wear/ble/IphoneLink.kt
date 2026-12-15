@@ -33,6 +33,7 @@ import app.wristlink.wear.companion.Wristlink
 import app.wristlink.wear.data.IphoneNotification
 import app.wristlink.wear.data.LinkState
 import app.wristlink.wear.data.LinkStore
+import app.wristlink.wear.health.HealthDb
 import app.wristlink.wear.notify.WatchNotifier
 import app.wristlink.wear.notify.WatchRinger
 import kotlinx.coroutines.CancellationException
@@ -74,6 +75,7 @@ class IphoneLink(
     private val context: Context,
     private val store: LinkStore,
     private val notifier: WatchNotifier,
+    private val healthDb: HealthDb,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
     private val btManager = context.getSystemService(BluetoothManager::class.java)
@@ -218,8 +220,46 @@ class IphoneLink(
                 store.setFindingIphone(false) // the iPhone was found
             }
             WireMessage.StatusRequest -> scope.launch { companion.send(watchStatus()) }
-            is WireMessage.WatchStatus -> Unit // watch → phone only
+            is WireMessage.HealthSyncRequest -> scope.launch { sendHealthRecords(message.afterId) }
+            is WireMessage.HealthAck -> {
+                healthDb.deleteUpTo(message.lastId)
+                healthDb.pruneOld(System.currentTimeMillis() / 1000)
+                store.setHealthPending(healthDb.pendingCount())
+            }
+            // watch → phone only
+            is WireMessage.WatchStatus, is WireMessage.HealthBatch, is WireMessage.HealthSyncDone,
+            WireMessage.HealthDataAvailable -> Unit
         }
+    }
+
+    // ---------------------------------------------------------------- health sync
+
+    private val healthMutex = Mutex()
+    private var lastHealthNudgeAt = 0L
+
+    /** Called by [app.wristlink.wear.health.PassiveDataService] after storing new readings. */
+    fun onHealthDataStored() {
+        scope.launch {
+            store.setHealthPending(healthDb.pendingCount())
+            if (!companion.isCompanionConnected) return@launch
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastHealthNudgeAt < HEALTH_NUDGE_INTERVAL_MS) return@launch
+            lastHealthNudgeAt = now
+            companion.send(WireMessage.HealthDataAvailable) // wakes the iPhone app, which then syncs
+        }
+    }
+
+    private suspend fun sendHealthRecords(afterId: Long) = healthMutex.withLock {
+        // If the phone has seen ids we never issued, our database was reset: start over.
+        val from = if (afterId > healthDb.maxId()) 0L else afterId
+        val records = healthDb.after(from, HEALTH_SYNC_LIMIT)
+        val perPacket = WireMessage.recordsPerPacket(companion.maxPayload)
+        for (chunk in records.chunked(perPacket)) {
+            if (!companion.send(WireMessage.HealthBatch(healthDb.epoch, chunk))) return@withLock
+        }
+        companion.send(
+            WireMessage.HealthSyncDone(records.lastOrNull()?.id ?: from, more = records.size == HEALTH_SYNC_LIMIT),
+        )
     }
 
     private fun watchStatus(): WireMessage.WatchStatus {
@@ -537,5 +577,7 @@ class IphoneLink(
         private const val RECONNECT_DELAY_MS = 2_000L
 
         private const val KEY_COMPANION_SEEN = "companion_seen"
+        private const val HEALTH_SYNC_LIMIT = 500
+        private const val HEALTH_NUDGE_INTERVAL_MS = 5 * 60_000L
     }
 }

@@ -4,6 +4,8 @@ struct ContentView: View {
     @ObservedObject var app: AppDelegate
     @ObservedObject var link: WatchLink
     @ObservedObject var ringer: PhoneRinger
+    @ObservedObject var health: HealthSync
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         NavigationView {
@@ -41,15 +43,53 @@ struct ContentView: View {
                 }
 
                 Section {
+                    if health.isAuthorized {
+                        HStack {
+                            Text(health.isSyncing ? "Syncing…" : "Last sync")
+                            Spacer()
+                            Text(health.lastSync.map { Self.relative.localizedString(for: $0, relativeTo: Date()) } ?? "Never")
+                                .foregroundColor(.secondary)
+                        }
+                        HStack {
+                            Text("Readings saved")
+                            Spacer()
+                            Text("\(health.savedTotal)").foregroundColor(.secondary)
+                        }
+                        Button("Sync now") { health.syncNow() }
+                            .disabled(!link.isConnected || health.isSyncing)
+                    } else {
+                        Button("Connect Apple Health") { health.requestAuthorization() }
+                    }
+                    if let error = health.lastError {
+                        Text(error).font(.footnote).foregroundColor(.red)
+                    }
+                } header: {
+                    Text("Apple Health")
+                } footer: {
+                    Text("Heart rate, steps and distance from the watch. Allow health sync on the watch too. If the iPhone also counts steps, choose which source Health prefers under Health › Steps › Data Sources & Access.")
+                }
+
+                Section {
                     Button("Forget watch", role: .destructive) { link.forget() }
                 } footer: {
-                    Text("Notifications and music controls work without this app; it adds Find my watch / Find my iPhone and, later, health sync.")
+                    Text("Notifications and music controls work without this app; it adds Find my watch / Find my iPhone and Apple Health sync.")
                 }
             }
             .navigationTitle("Wristlink")
         }
         .navigationViewStyle(.stack)
+        .onChange(of: scenePhase) { phase in
+            guard phase == .active else { return }
+            health.refreshAuthorization()
+            health.syncNow()
+        }
     }
+
+    private static let relative: RelativeDateTimeFormatter = {
+        let f = RelativeDateTimeFormatter()
+        f.unitsStyle = .short
+        return f
+    }()
 
     private var statusIcon: String {
         link.isConnected ? "applewatch.radiowaves.left.and.right" : "applewatch.slash"

@@ -22,6 +22,9 @@ final class WatchLink: NSObject, ObservableObject {
     /// Messages from the watch, delivered on the main queue.
     var onMessage: ((WireMessage) -> Void)?
 
+    /// Called (main queue) each time the link to the watch app is ready.
+    var onConnected: ((String) -> Void)?
+
     private static let restoreIdentifier = "app.wristlink.ios.central"
     private static let savedWatchKey = "watchIdentifier"
 
@@ -166,8 +169,10 @@ extension WatchLink: CBPeripheralDelegate {
     func peripheral(_ p: CBPeripheral, didUpdateNotificationStateFor c: CBCharacteristic, error: Error?) {
         guard c.uuid == WristlinkUUID.watchToPhone, c.isNotifying, error == nil else { return }
         UserDefaults.standard.set(p.identifier.uuidString, forKey: Self.savedWatchKey)
-        state = .connected(name: p.name ?? "Watch")
+        let name = p.name ?? "Watch"
+        state = .connected(name: name)
         send(.statusRequest)
+        onConnected?(name)
     }
 
     func peripheral(_ p: CBPeripheral, didUpdateValueFor c: CBCharacteristic, error: Error?) {

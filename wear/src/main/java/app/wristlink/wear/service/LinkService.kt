@@ -9,6 +9,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import app.wristlink.wear.WristlinkApp
 import app.wristlink.wear.data.LinkState
+import app.wristlink.wear.health.HealthRecorder
 import app.wristlink.wear.notify.WatchNotifier
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
@@ -32,6 +33,10 @@ class LinkService : Service() {
         )
         app.link.start()
         scope.launch { app.store.state.collect { app.notifier.updateStatus(it.describe()) } }
+        scope.launch {
+            HealthRecorder.register(this@LinkService) // re-register after reboots/updates
+            app.store.setHealthPending(app.healthDb.pendingCount())
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY

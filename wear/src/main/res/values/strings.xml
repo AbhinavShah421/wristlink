@@ -27,4 +27,9 @@
     <string name="find_iphone">Find my iPhone</string>
     <string name="find_iphone_stop">Stop ringing iPhone</string>
     <string name="find_iphone_hint">Install the Wristlink iPhone app to ring your iPhone from here</string>
+    <string name="health_allow">Sync health to iPhone</string>
+    <string name="health_allow_hint">Heart rate, steps and distance → Apple Health</string>
+    <string name="health_background">Allow heart rate all the time</string>
+    <string name="health_background_hint">Choose “Allow all the time” on the next screen</string>
+    <string name="health_synced">Health data synced</string>
 </resources>

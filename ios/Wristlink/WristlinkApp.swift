@@ -6,6 +6,7 @@ import UserNotifications
 final class AppDelegate: NSObject, UIApplicationDelegate, ObservableObject {
     let link = WatchLink()
     let ringer = PhoneRinger()
+    let health = HealthSync()
 
     /// True while this iPhone is asking the watch to ring.
     @Published var findingWatch = false
@@ -19,6 +20,15 @@ final class AppDelegate: NSObject, UIApplicationDelegate, ObservableObject {
 
         link.onMessage = { [weak self] message in self?.handle(message) }
         ringer.onTimeout = { [weak self] in self?.link.send(.findDeviceStop) }
+        health.send = { [weak self] message in self?.link.send(message) ?? false }
+        link.onConnected = { [weak self] name in
+            self?.health.watchName = name
+            self?.health.syncNow()
+        }
+        // HealthKit refuses writes while the iPhone is locked; retry once it is unlocked.
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: .main
+        ) { [weak self] _ in self?.health.syncNow() }
         return true
     }
 
@@ -29,7 +39,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate, ObservableObject {
         case .findDeviceStop:
             ringer.stop()
             findingWatch = false // the watch was found
-        case .statusRequest, .watchStatus:
+        case .healthBatch, .healthSyncDone, .healthDataAvailable:
+            health.handle(message)
+        case .statusRequest, .watchStatus, .healthSyncRequest, .healthAck:
             break
         }
     }
@@ -74,7 +86,8 @@ struct WristlinkApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ContentView(app: appDelegate, link: appDelegate.link, ringer: appDelegate.ringer)
+            ContentView(app: appDelegate, link: appDelegate.link, ringer: appDelegate.ringer,
+                        health: appDelegate.health)
         }
     }
 }

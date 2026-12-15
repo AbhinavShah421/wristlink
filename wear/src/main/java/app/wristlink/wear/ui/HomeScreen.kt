@@ -16,6 +16,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -49,6 +50,9 @@ fun HomeScreen(
     companionConnected: Boolean,
     findingIphone: Boolean,
     watchRinging: Boolean,
+    healthGranted: Boolean,
+    healthBackgroundGranted: Boolean,
+    healthPending: Long,
     lastError: String?,
     permissionsGranted: Boolean,
     hasPairedIphone: Boolean,
@@ -56,6 +60,8 @@ fun HomeScreen(
     onOpenMedia: () -> Unit,
     onFindIphone: (start: Boolean) -> Unit,
     onStopWatchRinging: () -> Unit,
+    onGrantHealth: () -> Unit,
+    onGrantHealthBackground: () -> Unit,
     onAction: (uid: Long, actionId: Int) -> Unit,
     onForget: () -> Unit,
 ) {
@@ -139,6 +145,38 @@ fun HomeScreen(
                         )
                     } else {
                         Hint(stringResource(R.string.find_iphone_hint))
+                    }
+                }
+            }
+
+            if (permissionsGranted) {
+                when {
+                    !healthGranted -> item {
+                        Chip(
+                            onClick = onGrantHealth,
+                            label = { Text(stringResource(R.string.health_allow)) },
+                            secondaryLabel = { Text(stringResource(R.string.health_allow_hint), maxLines = 2) },
+                            colors = ChipDefaults.secondaryChipColors(),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    !healthBackgroundGranted -> item {
+                        Chip(
+                            onClick = onGrantHealthBackground,
+                            label = { Text(stringResource(R.string.health_background)) },
+                            secondaryLabel = { Text(stringResource(R.string.health_background_hint), maxLines = 2) },
+                            colors = ChipDefaults.secondaryChipColors(),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    else -> item {
+                        Hint(
+                            if (healthPending > 0) {
+                                pluralStringResource(R.plurals.health_pending, healthPending.toInt(), healthPending.toInt())
+                            } else {
+                                stringResource(R.string.health_synced)
+                            },
+                        )
                     }
                 }
             }
