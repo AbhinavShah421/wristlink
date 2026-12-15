@@ -12,10 +12,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.wear.compose.material.MaterialTheme
+import androidx.wear.compose.navigation.SwipeDismissableNavHost
+import androidx.wear.compose.navigation.composable
+import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
 import app.wristlink.wear.WristlinkApp
 import app.wristlink.wear.data.LinkState
 import app.wristlink.wear.service.LinkService
 import app.wristlink.wear.service.Permissions
+
+private const val ROUTE_HOME = "home"
+private const val ROUTE_MEDIA = "media"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -25,7 +31,9 @@ class MainActivity : ComponentActivity() {
             MaterialTheme {
                 val state by app.store.state.collectAsState()
                 val notifications by app.store.notifications.collectAsState()
+                val media by app.store.media.collectAsState()
                 val lastError by app.store.lastError.collectAsState()
+                val navController = rememberSwipeDismissableNavController()
                 var granted by remember { mutableStateOf(Permissions.bluetoothGranted(this)) }
                 val launcher = rememberLauncherForActivityResult(
                     ActivityResultContracts.RequestMultiplePermissions(),
@@ -35,16 +43,25 @@ class MainActivity : ComponentActivity() {
                     if (granted) LinkService.start(this@MainActivity)
                 }
 
-                HomeScreen(
-                    state = state,
-                    notifications = notifications,
-                    lastError = lastError,
-                    permissionsGranted = granted,
-                    hasPairedIphone = state is LinkState.Connected || app.link.savedIphoneAddress != null,
-                    onGrantPermissions = { launcher.launch(Permissions.required()) },
-                    onAction = app.link::performAction,
-                    onForget = app.link::forget,
-                )
+                SwipeDismissableNavHost(navController = navController, startDestination = ROUTE_HOME) {
+                    composable(ROUTE_HOME) {
+                        HomeScreen(
+                            state = state,
+                            notifications = notifications,
+                            media = media,
+                            lastError = lastError,
+                            permissionsGranted = granted,
+                            hasPairedIphone = state is LinkState.Connected || app.link.savedIphoneAddress != null,
+                            onGrantPermissions = { launcher.launch(Permissions.required()) },
+                            onOpenMedia = { navController.navigate(ROUTE_MEDIA) },
+                            onAction = app.link::performAction,
+                            onForget = app.link::forget,
+                        )
+                    }
+                    composable(ROUTE_MEDIA) {
+                        NowPlayingScreen(media = media, onCommand = app.link::sendMediaCommand)
+                    }
+                }
             }
         }
     }

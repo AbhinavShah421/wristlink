@@ -16,8 +16,13 @@ import android.bluetooth.le.AdvertiseSettings
 import android.content.Context
 import android.os.Build
 import android.os.ParcelUuid
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.edit
+import app.wristlink.wear.ams.Ams
+import app.wristlink.wear.ams.AmsCommands
+import app.wristlink.wear.ams.EntityUpdate
+import app.wristlink.wear.ams.MediaState
 import app.wristlink.wear.ancs.Ancs
 import app.wristlink.wear.ancs.AncsCommands
 import app.wristlink.wear.ancs.AncsResponse
@@ -25,7 +30,7 @@ import app.wristlink.wear.ancs.DataSourceAssembler
 import app.wristlink.wear.ancs.NotificationEvent
 import app.wristlink.wear.data.IphoneNotification
 import app.wristlink.wear.data.LinkState
-import app.wristlink.wear.data.NotificationStore
+import app.wristlink.wear.data.LinkStore
 import app.wristlink.wear.notify.WatchNotifier
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -53,7 +58,8 @@ import java.util.UUID
  *     watch in Settings › Bluetooth, and the user taps it to connect.
  *  2. When the iPhone connects to our (minimal) GATT server, we open a GATT *client* back over the
  *     same link, pair, and subscribe to ANCS on the iPhone.
- *  3. iOS reconnects to the bonded watch by itself whenever it sees the advertisement again, so we
+ *  3. On the same link we also subscribe to AMS (media): what is playing, and remote commands.
+ *  4. iOS reconnects to the bonded watch by itself whenever it sees the advertisement again, so we
  *     keep advertising whenever we are not connected.
  *
  * All state is confined to a single-threaded dispatcher, so no locking is needed beyond the
@@ -63,7 +69,7 @@ import java.util.UUID
 @OptIn(ExperimentalCoroutinesApi::class)
 class IphoneLink(
     private val context: Context,
-    private val store: NotificationStore,
+    private val store: LinkStore,
     private val notifier: WatchNotifier,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
@@ -84,6 +90,10 @@ class IphoneLink(
     private var pendingResponse: CompletableDeferred<AncsResponse>? = null
     private val controlMutex = Mutex()
     private val appNames = HashMap<String, String>()
+
+    private var remoteCommand: BluetoothGattCharacteristic? = null
+    private var entityAttribute: BluetoothGattCharacteristic? = null
+    private val entityAttributeMutex = Mutex()
 
     /** Address of the iPhone we last connected to, if any. */
     val savedIphoneAddress: String? get() = prefs.getString(KEY_ADDRESS, null)
@@ -140,6 +150,20 @@ class IphoneLink(
                 } catch (e: IOException) {
                     Log.w(TAG, "performAction($uid, $actionId) failed", e)
                 }
+            }
+        }
+    }
+
+    /** Sends an AMS remote command (see [Ams].CMD_*) to the iPhone's current media app. */
+    fun sendMediaCommand(command: Int) {
+        scope.launch {
+            val s = session ?: return@launch
+            val rc = remoteCommand ?: return@launch
+            try {
+                s.write(rc, AmsCommands.remoteCommand(command))
+            } catch (e: IOException) {
+                // 0xA0 "invalid state" just means no media app is active right now.
+                Log.w(TAG, "media command $command failed", e)
             }
         }
     }
@@ -272,6 +296,9 @@ class IphoneLink(
                 if (session === s) {
                     session = null
                     controlPoint = null
+                    remoteCommand = null
+                    entityAttribute = null
+                    store.setMedia(null)
                     pendingResponse?.cancel()
                     pendingResponse = null
                     assembler.reset()
@@ -300,12 +327,14 @@ class IphoneLink(
 
         runCatching { s.requestMtu(DESIRED_MTU) } // larger packets = fewer Data Source fragments
 
-        var ancs = s.discoverServices().firstOrNull { it.uuid == Ancs.SERVICE }
+        var services = s.discoverServices()
+        var ancs = services.firstOrNull { it.uuid == Ancs.SERVICE }
         if (ancs == null) {
             store.setState(LinkState.Pairing(name))
             if (!Bonding.ensureBonded(context, s.device)) throw IOException("Pairing with $name failed")
             s.refreshServiceCache()
-            ancs = s.discoverServices().firstOrNull { it.uuid == Ancs.SERVICE }
+            services = s.discoverServices()
+            ancs = services.firstOrNull { it.uuid == Ancs.SERVICE }
                 ?: throw IOException("$name does not offer notifications (ANCS). Is it an iPhone?")
         }
         val notificationSource = ancs.getCharacteristic(Ancs.NOTIFICATION_SOURCE)
@@ -332,6 +361,9 @@ class IphoneLink(
         notifier.cancelAll()
         store.setState(LinkState.Connected(name))
 
+        // Media is optional: the link still works for notifications if AMS is missing or fails.
+        services.firstOrNull { it.uuid == Ams.SERVICE }?.let { setupAms(s, it) }
+
         val events = Channel<NotificationEvent>(Channel.UNLIMITED)
         val worker = launch {
             for (ev in events) {
@@ -349,10 +381,58 @@ class IphoneLink(
             when (n.characteristic) {
                 Ancs.DATA_SOURCE -> assembler.feed(n.value)?.let { pendingResponse?.complete(it) }
                 Ancs.NOTIFICATION_SOURCE -> NotificationEvent.parse(n.value)?.let { events.trySend(it) }
+                Ams.ENTITY_UPDATE -> EntityUpdate.parse(n.value)?.let { u ->
+                    store.updateMedia { it.apply(u, SystemClock.elapsedRealtime()) }
+                    if (u.isTruncated) launch { fetchFullAttribute(s, u) }
+                }
+                Ams.REMOTE_COMMAND -> {
+                    val supported = AmsCommands.parseSupportedCommands(n.value)
+                    store.updateMedia { it.copy(supportedCommands = supported) }
+                }
             }
         }
         events.close()
         worker.cancel()
+    }
+
+    private suspend fun setupAms(s: GattSession, ams: BluetoothGattService) {
+        val rc = ams.getCharacteristic(Ams.REMOTE_COMMAND)
+        val eu = ams.getCharacteristic(Ams.ENTITY_UPDATE)
+        if (rc == null || eu == null) return
+        try {
+            store.setMedia(MediaState())
+            s.enableNotifications(rc)
+            s.enableNotifications(eu)
+            // iOS answers each registration with the current values, then sends changes.
+            AmsCommands.REGISTRATIONS.forEach { s.write(eu, it) }
+            remoteCommand = rc
+            entityAttribute = ams.getCharacteristic(Ams.ENTITY_ATTRIBUTE)
+        } catch (e: IOException) {
+            Log.w(TAG, "media (AMS) unavailable", e)
+            store.setMedia(null)
+        }
+    }
+
+    /** Long titles arrive cut to one packet; the full text is read from Entity Attribute. */
+    private suspend fun fetchFullAttribute(s: GattSession, truncated: EntityUpdate) {
+        val ea = entityAttribute ?: return
+        val full = entityAttributeMutex.withLock {
+            try {
+                s.write(ea, AmsCommands.selectAttribute(truncated.entityId, truncated.attributeId))
+                String(s.read(ea), Charsets.UTF_8)
+            } catch (e: IOException) {
+                Log.d(TAG, "could not read full attribute", e)
+                null
+            }
+        } ?: return
+        store.updateMedia { current ->
+            // Skip if a newer update (e.g. the next track) arrived while we were reading.
+            if (current.text(truncated.entityId, truncated.attributeId) != truncated.value) {
+                current
+            } else {
+                current.apply(truncated.copy(value = full, flags = 0), SystemClock.elapsedRealtime())
+            }
+        }
     }
 
     private suspend fun handleEvent(s: GattSession, cp: BluetoothGattCharacteristic, ev: NotificationEvent) {

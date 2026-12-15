@@ -11,4 +11,14 @@
     <string name="channel_notifications">iPhone notifications</string>
     <string name="channel_calls">iPhone calls</string>
     <string name="channel_status">Connection status</string>
+    <string name="media_now_playing">Now playing</string>
+    <string name="media_nothing_playing">Nothing playing on your iPhone</string>
+    <string name="media_unavailable">Media controls appear when your iPhone is connected</string>
+    <string name="media_play">Play</string>
+    <string name="media_pause">Pause</string>
+    <string name="media_next">Next track</string>
+    <string name="media_previous">Previous track</string>
+    <string name="media_volume">Volume</string>
+    <string name="media_volume_up">Volume up</string>
+    <string name="media_volume_down">Volume down</string>
 </resources>

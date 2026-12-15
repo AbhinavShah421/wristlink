@@ -15,6 +15,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -25,6 +26,7 @@ import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.material.Chip
 import androidx.wear.compose.material.ChipDefaults
 import androidx.wear.compose.material.CompactChip
+import androidx.wear.compose.material.Icon
 import androidx.wear.compose.material.ListHeader
 import androidx.wear.compose.material.MaterialTheme
 import androidx.wear.compose.material.PositionIndicator
@@ -33,6 +35,7 @@ import androidx.wear.compose.material.Text
 import androidx.wear.compose.material.TimeText
 import androidx.wear.compose.material.TitleCard
 import app.wristlink.wear.R
+import app.wristlink.wear.ams.MediaState
 import app.wristlink.wear.ancs.Ancs
 import app.wristlink.wear.data.IphoneNotification
 import app.wristlink.wear.data.LinkState
@@ -42,10 +45,12 @@ import java.util.Date
 fun HomeScreen(
     state: LinkState,
     notifications: List<IphoneNotification>,
+    media: MediaState?,
     lastError: String?,
     permissionsGranted: Boolean,
     hasPairedIphone: Boolean,
     onGrantPermissions: () -> Unit,
+    onOpenMedia: () -> Unit,
     onAction: (uid: Long, actionId: Int) -> Unit,
     onForget: () -> Unit,
 ) {
@@ -72,6 +77,34 @@ fun HomeScreen(
                         onClick = {},
                         label = { Text(state.describe(), maxLines = 2) },
                         colors = if (state is LinkState.Connected) ChipDefaults.primaryChipColors() else ChipDefaults.secondaryChipColors(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+
+            if (media != null) {
+                item {
+                    Chip(
+                        onClick = onOpenMedia,
+                        icon = {
+                            Icon(
+                                painterResource(if (media.isPlaying) R.drawable.ic_pause else R.drawable.ic_play),
+                                contentDescription = null,
+                            )
+                        },
+                        label = { Text(stringResource(R.string.media_now_playing)) },
+                        secondaryLabel = {
+                            Text(
+                                if (media.hasPlayer) {
+                                    listOf(media.title, media.artist).filter { it.isNotBlank() }.joinToString(" · ")
+                                } else {
+                                    stringResource(R.string.media_nothing_playing)
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                        colors = ChipDefaults.secondaryChipColors(),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }

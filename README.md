@@ -11,7 +11,7 @@ paired accessories. No iPhone app is needed for notifications.
 | Step | Feature | State |
 |---|---|---|
 | 1 | iPhone notifications on the watch (ANCS), with actions and swipe-to-clear | **Implemented: needs real-device testing** |
-| 2 | Media controls: now playing, play/pause, skip, volume (AMS) | Planned |
+| 2 | Media controls: now playing, play/pause, skip, volume via buttons or bezel (AMS) | **Implemented: needs real-device testing** |
 | 3 | iPhone companion app (Swift, CoreBluetooth) with a custom GATT protocol | Planned |
 | 4 | Health → Apple Health, contacts, find-my-device, camera shutter | Planned |
 
@@ -30,6 +30,13 @@ paired accessories. No iPhone app is needed for notifications.
                                          ◀───────────    7. Data Source: app, title, message, date…
  8. Posts a native Wear OS notification
  9. Swipe / button → PerformNotificationAction ─────▶    notification cleared / call declined
+
+ Media (AMS), on the same link:
+10. Subscribes to Entity Update + Remote Command
+11. Registers Player / Queue / Track attributes ─────▶
+                                         ◀───────────    12. Player name, playback state, volume,
+                                                              title, artist, album, duration
+13. Play/pause, skip, volume ─── Remote Command ────▶    controls whatever app is playing
 ```
 
 iOS reconnects to a bonded accessory on its own when it sees its advertisement again. That is why
@@ -44,9 +51,12 @@ the watch keeps advertising whenever it is disconnected.
 | `ble/GattSession.kt` | Coroutine wrapper that serializes Android GATT operations |
 | `ble/Bonding.kt` | Waits for pairing to finish |
 | `ble/IphoneLink.kt` | Advertising, incoming connection, ANCS subscribe, notification pipeline |
+| `ams/Ams.kt` | UUIDs and constants from Apple's AMS spec |
+| `ams/AmsProtocol.kt` | Entity Update parsing, registrations, `MediaState` (unit-tested) |
 | `notify/WatchNotifier.kt` | Native watch notifications and their actions |
 | `service/LinkService.kt` | `connectedDevice` foreground service that keeps the link alive |
-| `ui/` | Compose for Wear OS: status, notification list, permissions |
+| `ui/HomeScreen.kt` | Status, Now Playing chip, notification list, permissions |
+| `ui/NowPlayingScreen.kt` | Track info, progress ring, play/pause/skip, volume (buttons or bezel/crown) |
 
 ## Build
 
@@ -79,6 +89,8 @@ To debug: `adb logcat -s IphoneLink`.
 - **A Galaxy Watch needs an Android phone for first-time setup** (Galaxy Wearable app).
   Afterwards it can be used with the iPhone. No app can avoid this.
 - **No replying to iMessage/SMS**: ANCS only exposes a positive and a negative action.
+- **Media**: AMS has no absolute volume or seek, only volume up/down steps and skip. Album art is not
+  available over AMS; it will come with the companion app.
 - **Calls**: you can see, accept or decline incoming calls. Call *audio* stays on the iPhone.
 - Advertising with the ANCS solicitation needs Wear OS 4+ (API 31). On Wear OS 3 the watch will not
   show up in iOS Bluetooth settings until the companion app (step 3) exists.

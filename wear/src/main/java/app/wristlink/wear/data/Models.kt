@@ -1,5 +1,6 @@
 package app.wristlink.wear.data
 
+import app.wristlink.wear.ams.MediaState
 import app.wristlink.wear.ancs.Ancs
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -64,8 +65,8 @@ sealed interface LinkState {
     }
 }
 
-/** In-memory state shared by the service, the BLE link and the UI. */
-class NotificationStore {
+/** In-memory state shared by the service, the BLE link and the UI: connection, notifications, media. */
+class LinkStore {
     private val _state = MutableStateFlow<LinkState>(LinkState.Stopped)
     val state: StateFlow<LinkState> = _state.asStateFlow()
 
@@ -74,6 +75,17 @@ class NotificationStore {
 
     private val _notifications = MutableStateFlow<List<IphoneNotification>>(emptyList())
     val notifications: StateFlow<List<IphoneNotification>> = _notifications.asStateFlow()
+
+    private val _media = MutableStateFlow<MediaState?>(null)
+
+    /** Null when the iPhone is disconnected or does not offer AMS. */
+    val media: StateFlow<MediaState?> = _media.asStateFlow()
+
+    fun setMedia(media: MediaState?) {
+        _media.value = media
+    }
+
+    fun updateMedia(transform: (MediaState) -> MediaState) = _media.update { it?.let(transform) }
 
     fun setState(state: LinkState) {
         _state.value = state

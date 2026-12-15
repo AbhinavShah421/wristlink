@@ -71,6 +71,9 @@ internal class GattSession(
     @Volatile
     private var gatt: BluetoothGatt? = null
 
+    @Volatile
+    private var lastReadValue: ByteArray? = null
+
     private val callback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
             if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
@@ -89,6 +92,19 @@ internal class GattSession(
 
         override fun onCharacteristicWrite(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) =
             complete("writeCharacteristic", status)
+
+        // API 33+
+        override fun onCharacteristicRead(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray, status: Int) {
+            lastReadValue = value.copyOf()
+            complete("readCharacteristic", status)
+        }
+
+        @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+        override fun onCharacteristicRead(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) return
+            lastReadValue = c.value?.copyOf()
+            complete("readCharacteristic", status)
+        }
 
         // API 33+: the framework calls this one *and* the deprecated one below.
         override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray) {
@@ -152,6 +168,12 @@ internal class GattSession(
 
     suspend fun write(c: BluetoothGattCharacteristic, value: ByteArray) =
         op("writeCharacteristic") { writeCharacteristicCompat(it, c, value) }
+
+    suspend fun read(c: BluetoothGattCharacteristic): ByteArray {
+        lastReadValue = null
+        op("readCharacteristic") { it.readCharacteristic(c) }
+        return lastReadValue ?: ByteArray(0)
+    }
 
     /**
      * Clears Android's cached service table. Needed after bonding because iOS reveals ANCS to the
