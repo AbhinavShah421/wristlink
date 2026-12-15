@@ -34,6 +34,12 @@ private const val ROUTE_CONTACT = "contact"
 private const val ROUTE_CAMERA = "camera"
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        /** Intent extra naming a screen to open, e.g. [OPEN_MEDIA] from the Now Playing tile. */
+        const val EXTRA_OPEN = "open"
+        const val OPEN_MEDIA = "media"
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val app = application as WristlinkApp
@@ -70,6 +76,10 @@ class MainActivity : ComponentActivity() {
                 val launcher = rememberLauncherForActivityResult(
                     ActivityResultContracts.RequestMultiplePermissions(),
                 ) { granted = Permissions.bluetoothGranted(this@MainActivity) }
+
+                LaunchedEffect(Unit) {
+                    if (intent.getStringExtra(EXTRA_OPEN) == OPEN_MEDIA) navController.navigate(ROUTE_MEDIA)
+                }
 
                 LaunchedEffect(granted) {
                     if (granted) LinkService.start(this@MainActivity)

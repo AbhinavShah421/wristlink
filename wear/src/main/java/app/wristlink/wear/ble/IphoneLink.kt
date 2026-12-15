@@ -453,6 +453,7 @@ class IphoneLink(
                     remoteCommand = null
                     entityAttribute = null
                     store.setMedia(null)
+                    store.setIphoneBattery(null)
                     pendingResponse?.cancel()
                     pendingResponse = null
                     assembler.reset()
@@ -518,6 +519,7 @@ class IphoneLink(
 
         // Media is optional: the link still works for notifications if AMS is missing or fails.
         services.firstOrNull { it.uuid == Ams.SERVICE }?.let { setupAms(s, it) }
+        services.firstOrNull { it.uuid == BatteryService.SERVICE }?.let { setupBattery(s, it) }
 
         val events = Channel<NotificationEvent>(Channel.UNLIMITED)
         val worker = launch {
@@ -540,6 +542,7 @@ class IphoneLink(
                     store.updateMedia { it.apply(u, SystemClock.elapsedRealtime()) }
                     if (u.isTruncated) launch { fetchFullAttribute(s, u) }
                 }
+                BatteryService.LEVEL -> BatteryService.parseLevel(n.value)?.let(store::setIphoneBattery)
                 Ams.REMOTE_COMMAND -> {
                     val supported = AmsCommands.parseSupportedCommands(n.value)
                     store.updateMedia { it.copy(supportedCommands = supported) }
@@ -565,6 +568,17 @@ class IphoneLink(
         } catch (e: IOException) {
             Log.w(TAG, "media (AMS) unavailable", e)
             store.setMedia(null)
+        }
+    }
+
+    /** iPhone battery level, for the tile and watch-face complication. Optional, like AMS. */
+    private suspend fun setupBattery(s: GattSession, service: BluetoothGattService) {
+        val level = service.getCharacteristic(BatteryService.LEVEL) ?: return
+        try {
+            BatteryService.parseLevel(s.read(level))?.let(store::setIphoneBattery)
+            s.enableNotifications(level)
+        } catch (e: IOException) {
+            Log.w(TAG, "iPhone battery level unavailable", e)
         }
     }
 

@@ -8,4 +8,8 @@
         <item quantity="one">%1$d contact from iPhone</item>
         <item quantity="other">%1$d contacts from iPhone</item>
     </plurals>
+    <plurals name="notification_count">
+        <item quantity="one">%d iPhone notification</item>
+        <item quantity="other">%d iPhone notifications</item>
+    </plurals>
 </resources>

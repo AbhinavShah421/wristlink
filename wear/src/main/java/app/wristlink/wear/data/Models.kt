@@ -101,6 +101,15 @@ class LinkStore {
         _artwork.value = artwork
     }
 
+    private val _iphoneBattery = MutableStateFlow<Int?>(null)
+
+    /** The iPhone's battery percentage while connected; null if unknown. */
+    val iphoneBattery: StateFlow<Int?> = _iphoneBattery.asStateFlow()
+
+    fun setIphoneBattery(percent: Int?) {
+        _iphoneBattery.value = percent
+    }
+
     private val _companionConnected = MutableStateFlow(false)
 
     /** True while the Wristlink iPhone app is connected. */

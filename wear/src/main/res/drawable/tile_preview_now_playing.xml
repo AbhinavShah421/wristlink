@@ -1,0 +1,15 @@
+<!-- Shown in the watch's tile picker. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="192dp"
+    android:height="192dp"
+    android:viewportWidth="192"
+    android:viewportHeight="192">
+    <path android:fillColor="#FF000000" android:pathData="M96,0a96,96 0,1 1,0 192a96,96 0,1 1,0 -192z" />
+    <path android:fillColor="#FF5C6BC0" android:pathData="M76,30h40a6,6 0,0 1,6 6v28a6,6 0,0 1,-6 6h-40a6,6 0,0 1,-6 -6v-28a6,6 0,0 1,6 -6z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M56,82h80v8h-80z" />
+    <path android:fillColor="#FF9E9E9E" android:pathData="M70,96h52v6h-52z" />
+    <path android:fillColor="#FF303030" android:pathData="M58,128a14,14 0,1 1,0 0.1z" />
+    <path android:fillColor="#FFAECBFA" android:pathData="M96,110a18,18 0,1 1,0 36a18,18 0,1 1,0 -36z" />
+    <path android:fillColor="#FF000000" android:pathData="M90,119v18l14,-9z" />
+    <path android:fillColor="#FF303030" android:pathData="M134,128a14,14 0,1 1,0 0.1z" />
+</vector>

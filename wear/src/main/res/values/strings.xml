@@ -43,4 +43,13 @@
     <string name="camera_switch">Switch camera</string>
     <string name="camera_saved">Photo saved to iPhone</string>
     <string name="camera_failed">Photo failed</string>
+    <string name="tile_now_playing">iPhone music</string>
+    <string name="tile_iphone">iPhone</string>
+    <string name="tile_nothing_playing">Nothing playing on iPhone</string>
+    <string name="tile_not_connected">iPhone not connected</string>
+    <string name="tile_no_notifications">No notifications</string>
+    <string name="tile_find">Find iPhone</string>
+    <string name="tile_find_stop">Stop ringing</string>
+    <string name="complication_iphone_battery">iPhone battery</string>
+    <string name="complication_notifications">iPhone notifications</string>
 </resources>

@@ -17,6 +17,7 @@ paired accessories. No iPhone app is needed for notifications.
 | 4b | Health → Apple Health: heart rate, steps, distance | **Implemented: needs device testing** |
 | 4c | Contacts (iPhone → watch) and camera remote (watch shutter for the iPhone camera) | **Implemented: needs device testing** |
 | 4d | Album art on Now Playing, looked up by the iPhone app | **Implemented: needs device testing** |
+| 5 | Tiles (iPhone music; iPhone status + notifications + Find) and watch-face complications (iPhone battery, notification count) | **Implemented: needs device testing** |
 
 ## How the link works
 
@@ -112,6 +113,9 @@ The contacts blob is UTF-8 text with one contact per line:
 | `notify/WatchNotifier.kt` | Native watch notifications and their actions |
 | `service/LinkService.kt` | `connectedDevice` foreground service that keeps the link alive |
 | `ui/HomeScreen.kt` | Status, Now Playing chip, notification list, permissions |
+| `tiles/` | Now Playing and iPhone tiles; `SurfaceUpdates` refreshes tiles and complications on change |
+| `complications/` | iPhone battery (ring or text) and notification count for watch faces |
+| `ble/BatteryService.kt` | Standard Bluetooth Battery Service, read from the iPhone (no app needed) |
 | `ui/NowPlayingScreen.kt` | Track info, progress ring, play/pause/skip, volume (buttons or bezel/crown) |
 
 ## Build
@@ -139,6 +143,17 @@ export ANDROID_HOME=/path/to/android-sdk
    both screens → allow **Share System Notifications**.
 
 To debug: `adb logcat -s IphoneLink`.
+
+### Tiles and watch-face complications
+
+- **Tiles:** swipe left from the watch face to the end, tap **+ Add tile**, and pick
+  **iPhone music** or **iPhone**. The music tile has play/pause/skip and album art; tapping
+  elsewhere opens Now Playing. The iPhone tile shows connection, iPhone battery, the two latest
+  notifications and, when the iPhone app is connected, a **Find iPhone** button.
+- **Complications:** long-press the watch face › **Customize** › tap a slot › **Wristlink** ›
+  **iPhone battery** or **iPhone notifications**. Samsung's own faces only offer some slots to
+  other apps; most Wear OS faces work.
+- iPhone battery comes straight from the iPhone over Bluetooth, so it works without the iPhone app.
 
 ## Known limits
 
