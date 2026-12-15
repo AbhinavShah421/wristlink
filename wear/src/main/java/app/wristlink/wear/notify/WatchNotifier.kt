@@ -99,7 +99,7 @@ class WatchNotifier(private val context: Context) {
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setSilent(true) // WatchRinger plays the sound
             .setOngoing(true)
-            .setContentIntent(stop)
+            .setContentIntent(openApp())
             .addAction(0, context.getString(R.string.find_watch_stop), stop)
             .build()
         runCatching { nm.notify(FIND_WATCH_ID, n) }
