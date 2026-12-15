@@ -1,0 +1,101 @@
+package app.wristlink.wear.data
+
+import app.wristlink.wear.ancs.Ancs
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+/** An iPhone notification mirrored to the watch. */
+data class IphoneNotification(
+    val uid: Long,
+    val appId: String,
+    val appName: String,
+    val category: Int,
+    val title: String,
+    val subtitle: String,
+    val message: String,
+    val timestampMillis: Long?,
+    val positiveLabel: String?,
+    val negativeLabel: String?,
+    val flags: Int,
+) {
+    val isIncomingCall get() = category == Ancs.CATEGORY_INCOMING_CALL
+    val hasPositiveAction get() = flags and Ancs.FLAG_POSITIVE_ACTION != 0
+    val hasNegativeAction get() = flags and Ancs.FLAG_NEGATIVE_ACTION != 0
+    val displayTitle get() = title.ifBlank { appName }
+    val body get() = listOf(subtitle, message).filter { it.isNotBlank() }.joinToString("\n")
+
+    companion object {
+        private val ANCS_DATE: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss")
+
+        /** ANCS dates look like "20261215T123000" in the iPhone's local time. */
+        fun parseAncsDate(s: String?): Long? {
+            if (s.isNullOrBlank()) return null
+            return runCatching {
+                LocalDateTime.parse(s, ANCS_DATE).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            }.getOrNull()
+        }
+    }
+}
+
+sealed interface LinkState {
+    data object Stopped : LinkState
+    data object BluetoothOff : LinkState
+
+    /** Advertising and waiting for an iPhone to pair from its Bluetooth settings. */
+    data object WaitingForIphone : LinkState
+    data class Reconnecting(val name: String) : LinkState
+    data class Connecting(val name: String) : LinkState
+    data class Pairing(val name: String) : LinkState
+    data class Connected(val name: String) : LinkState
+
+    fun describe(): String = when (this) {
+        Stopped -> "Stopped"
+        BluetoothOff -> "Bluetooth is off"
+        WaitingForIphone -> "Waiting for iPhone"
+        is Reconnecting -> "Waiting for $name"
+        is Connecting -> "Connecting to $name…"
+        is Pairing -> "Confirm pairing on both devices"
+        is Connected -> "Connected to $name"
+    }
+}
+
+/** In-memory state shared by the service, the BLE link and the UI. */
+class NotificationStore {
+    private val _state = MutableStateFlow<LinkState>(LinkState.Stopped)
+    val state: StateFlow<LinkState> = _state.asStateFlow()
+
+    private val _lastError = MutableStateFlow<String?>(null)
+    val lastError: StateFlow<String?> = _lastError.asStateFlow()
+
+    private val _notifications = MutableStateFlow<List<IphoneNotification>>(emptyList())
+    val notifications: StateFlow<List<IphoneNotification>> = _notifications.asStateFlow()
+
+    fun setState(state: LinkState) {
+        _state.value = state
+        if (state is LinkState.Connected) _lastError.value = null
+    }
+
+    fun setLastError(message: String?) {
+        _lastError.value = message
+    }
+
+    fun upsert(n: IphoneNotification) = _notifications.update { list ->
+        val index = list.indexOfFirst { it.uid == n.uid }
+        if (index >= 0) list.toMutableList().also { it[index] = n } else (listOf(n) + list).take(MAX_ITEMS)
+    }
+
+    fun remove(uid: Long) = _notifications.update { list -> list.filterNot { it.uid == uid } }
+
+    fun clear() {
+        _notifications.value = emptyList()
+    }
+
+    private companion object {
+        const val MAX_ITEMS = 100
+    }
+}

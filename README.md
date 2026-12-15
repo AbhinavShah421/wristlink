@@ -1,0 +1,86 @@
+# Wristlink
+
+Use a Wear OS watch (Samsung Galaxy Watch4 and newer, Pixel Watch, …) with an **iPhone**.
+
+Everything is built on public, documented interfaces. Apple's **ANCS** (Apple Notification Center
+Service) and **AMS** (Apple Media Service) are Bluetooth LE services that every iPhone exposes to
+paired accessories. No iPhone app is needed for notifications.
+
+## Status
+
+| Step | Feature | State |
+|---|---|---|
+| 1 | iPhone notifications on the watch (ANCS), with actions and swipe-to-clear | **Implemented: needs real-device testing** |
+| 2 | Media controls: now playing, play/pause, skip, volume (AMS) | Planned |
+| 3 | iPhone companion app (Swift, CoreBluetooth) with a custom GATT protocol | Planned |
+| 4 | Health → Apple Health, contacts, find-my-device, camera shutter | Planned |
+
+## How the link works
+
+```
+ Galaxy Watch (Wear OS)                                  iPhone (iOS)
+ ───────────────────────                                 ─────────────
+ 1. Advertises, soliciting the ANCS UUID ───────────▶    Settings › Bluetooth lists the watch
+                                         ◀───────────    2. User taps it → iPhone connects
+ 3. GATT client back over the same link,
+    pairs (prompt on both screens)       ◀──────────▶    bonded, encrypted link
+ 4. Subscribes to ANCS Data Source + Notification Source
+                                         ◀───────────    5. Notification Source: "added uid=42"
+ 6. Control Point: GetNotificationAttributes(42) ────▶
+                                         ◀───────────    7. Data Source: app, title, message, date…
+ 8. Posts a native Wear OS notification
+ 9. Swipe / button → PerformNotificationAction ─────▶    notification cleared / call declined
+```
+
+iOS reconnects to a bonded accessory on its own when it sees its advertisement again. That is why
+the watch keeps advertising whenever it is disconnected.
+
+## Code map (`wear/`)
+
+| File | Purpose |
+|---|---|
+| `ancs/Ancs.kt` | UUIDs and constants from Apple's ANCS spec |
+| `ancs/AncsProtocol.kt` | Event parsing, command builders, Data Source reassembly (unit-tested) |
+| `ble/GattSession.kt` | Coroutine wrapper that serializes Android GATT operations |
+| `ble/Bonding.kt` | Waits for pairing to finish |
+| `ble/IphoneLink.kt` | Advertising, incoming connection, ANCS subscribe, notification pipeline |
+| `notify/WatchNotifier.kt` | Native watch notifications and their actions |
+| `service/LinkService.kt` | `connectedDevice` foreground service that keeps the link alive |
+| `ui/` | Compose for Wear OS: status, notification list, permissions |
+
+## Build
+
+Requires JDK 17+ and the Android SDK (platform 36).
+
+```bash
+export ANDROID_HOME=/path/to/android-sdk
+./gradlew :wear:testDebugUnitTest :wear:assembleDebug
+# → wear/build/outputs/apk/debug/wear-debug.apk
+```
+
+## Install on a Galaxy Watch
+
+1. On the watch: **Settings › About watch › Software › tap Software version 5×** to enable
+   Developer options. Then **Developer options › ADB debugging** and **Wireless debugging** on.
+2. In **Wireless debugging › Pair new device**, note the IP:port and code, then on your computer:
+   ```bash
+   adb pair <ip>:<pair-port>        # enter the code
+   adb connect <ip>:<port>
+   adb install -r wear/build/outputs/apk/debug/wear-debug.apk
+   ```
+3. Open **Wristlink** on the watch and tap **Allow Bluetooth**.
+4. On the iPhone: **Settings › Bluetooth** → tap the watch under *Other Devices* → **Pair** on
+   both screens → allow **Share System Notifications**.
+
+To debug: `adb logcat -s IphoneLink`.
+
+## Known limits
+
+- **A Galaxy Watch needs an Android phone for first-time setup** (Galaxy Wearable app).
+  Afterwards it can be used with the iPhone. No app can avoid this.
+- **No replying to iMessage/SMS**: ANCS only exposes a positive and a negative action.
+- **Calls**: you can see, accept or decline incoming calls. Call *audio* stays on the iPhone.
+- Advertising with the ANCS solicitation needs Wear OS 4+ (API 31). On Wear OS 3 the watch will not
+  show up in iOS Bluetooth settings until the companion app (step 3) exists.
+- Untested on hardware so far: the protocol code is unit-tested, but pairing and reconnect behaviour
+  must be verified on a real watch and iPhone.

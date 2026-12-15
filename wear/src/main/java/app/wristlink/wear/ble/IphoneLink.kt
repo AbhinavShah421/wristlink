@@ -1,0 +1,433 @@
+package app.wristlink.wear.ble
+
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothGatt
+import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothGattServer
+import android.bluetooth.BluetoothGattServerCallback
+import android.bluetooth.BluetoothGattService
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
+import android.bluetooth.le.AdvertiseCallback
+import android.bluetooth.le.AdvertiseData
+import android.bluetooth.le.AdvertiseSettings
+import android.content.Context
+import android.os.Build
+import android.os.ParcelUuid
+import android.util.Log
+import androidx.core.content.edit
+import app.wristlink.wear.ancs.Ancs
+import app.wristlink.wear.ancs.AncsCommands
+import app.wristlink.wear.ancs.AncsResponse
+import app.wristlink.wear.ancs.DataSourceAssembler
+import app.wristlink.wear.ancs.NotificationEvent
+import app.wristlink.wear.data.IphoneNotification
+import app.wristlink.wear.data.LinkState
+import app.wristlink.wear.data.NotificationStore
+import app.wristlink.wear.notify.WatchNotifier
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.IOException
+import java.util.UUID
+
+/**
+ * Owns the Bluetooth link between the watch and the iPhone.
+ *
+ * How the link is made:
+ *  1. The watch advertises as a BLE peripheral and *solicits* the ANCS service. iOS then lists the
+ *     watch in Settings › Bluetooth, and the user taps it to connect.
+ *  2. When the iPhone connects to our (minimal) GATT server, we open a GATT *client* back over the
+ *     same link, pair, and subscribe to ANCS on the iPhone.
+ *  3. iOS reconnects to the bonded watch by itself whenever it sees the advertisement again, so we
+ *     keep advertising whenever we are not connected.
+ *
+ * All state is confined to a single-threaded dispatcher, so no locking is needed beyond the
+ * Control Point mutex that keeps one ANCS request outstanding at a time.
+ */
+@SuppressLint("MissingPermission")
+@OptIn(ExperimentalCoroutinesApi::class)
+class IphoneLink(
+    private val context: Context,
+    private val store: NotificationStore,
+    private val notifier: WatchNotifier,
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
+    private val btManager = context.getSystemService(BluetoothManager::class.java)
+    private val adapter: BluetoothAdapter? get() = btManager?.adapter
+    private val prefs = context.getSharedPreferences("iphone_link", Context.MODE_PRIVATE)
+
+    private var running = false
+    private var server: BluetoothGattServer? = null
+    private var advertising = false
+    private var advertiseWithName = true
+
+    private var session: GattSession? = null
+    private var sessionJob: Job? = null
+    private var controlPoint: BluetoothGattCharacteristic? = null
+
+    private val assembler = DataSourceAssembler()
+    private var pendingResponse: CompletableDeferred<AncsResponse>? = null
+    private val controlMutex = Mutex()
+    private val appNames = HashMap<String, String>()
+
+    /** Address of the iPhone we last connected to, if any. */
+    val savedIphoneAddress: String? get() = prefs.getString(KEY_ADDRESS, null)
+
+    fun start() {
+        scope.launch {
+            if (running) return@launch
+            val a = adapter
+            if (a == null || !a.isEnabled) {
+                store.setState(LinkState.BluetoothOff)
+                return@launch
+            }
+            running = true
+            openServer()
+            startAdvertising()
+            store.setState(LinkState.WaitingForIphone)
+            reconnectToSavedIphone()
+        }
+    }
+
+    fun stop() {
+        scope.launch {
+            running = false
+            stopAdvertising()
+            sessionJob?.cancelAndJoin()
+            server?.close()
+            server = null
+            store.setState(LinkState.Stopped)
+        }
+    }
+
+    /** Forget the iPhone. The user should also unpair it in the watch's Bluetooth settings. */
+    fun forget() {
+        scope.launch {
+            prefs.edit { remove(KEY_ADDRESS) }
+            sessionJob?.cancelAndJoin()
+            store.clear()
+            notifier.cancelAll()
+            if (running) {
+                startAdvertising()
+                store.setState(LinkState.WaitingForIphone)
+            }
+        }
+    }
+
+    /** Runs a notification's positive (e.g. Accept) or negative (e.g. Clear/Decline) action on the iPhone. */
+    fun performAction(uid: Long, actionId: Int) {
+        scope.launch {
+            val s = session ?: return@launch
+            val cp = controlPoint ?: return@launch
+            controlMutex.withLock {
+                try {
+                    s.write(cp, AncsCommands.performNotificationAction(uid, actionId))
+                } catch (e: IOException) {
+                    Log.w(TAG, "performAction($uid, $actionId) failed", e)
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- GATT server & advertising
+
+    private val serverCallback = object : BluetoothGattServerCallback() {
+        override fun onConnectionStateChange(device: BluetoothDevice, status: Int, newState: Int) {
+            if (newState == BluetoothProfile.STATE_CONNECTED) {
+                scope.launch { onIncomingConnection(device) }
+            }
+        }
+
+        override fun onCharacteristicReadRequest(
+            device: BluetoothDevice, requestId: Int, offset: Int, characteristic: BluetoothGattCharacteristic,
+        ) {
+            val value = if (characteristic.uuid == PROTOCOL_VERSION_UUID) byteArrayOf(PROTOCOL_VERSION) else null
+            server?.sendResponse(
+                device, requestId,
+                if (value != null) BluetoothGatt.GATT_SUCCESS else BluetoothGatt.GATT_FAILURE,
+                offset,
+                value?.copyOfRange(minOf(offset, value.size), value.size),
+            )
+        }
+    }
+
+    private fun openServer() {
+        if (server != null) return
+        val srv = btManager?.openGattServer(context, serverCallback) ?: return
+        // A tiny service of our own, so the future iPhone companion app has something to find.
+        val service = BluetoothGattService(WRISTLINK_SERVICE_UUID, BluetoothGattService.SERVICE_TYPE_PRIMARY)
+        service.addCharacteristic(
+            BluetoothGattCharacteristic(
+                PROTOCOL_VERSION_UUID,
+                BluetoothGattCharacteristic.PROPERTY_READ,
+                BluetoothGattCharacteristic.PERMISSION_READ,
+            ),
+        )
+        srv.addService(service)
+        server = srv
+    }
+
+    private val advertiseCallback = object : AdvertiseCallback() {
+        override fun onStartSuccess(settingsInEffect: AdvertiseSettings) {
+            Log.i(TAG, "advertising (name=$advertiseWithName)")
+        }
+
+        override fun onStartFailure(errorCode: Int) {
+            scope.launch {
+                if (errorCode == ADVERTISE_FAILED_ALREADY_STARTED) return@launch
+                advertising = false
+                if (errorCode == ADVERTISE_FAILED_DATA_TOO_LARGE && advertiseWithName) {
+                    // Long watch names do not fit in the 31-byte scan response.
+                    advertiseWithName = false
+                    startAdvertising()
+                } else {
+                    store.setLastError("Bluetooth advertising failed (code $errorCode)")
+                }
+            }
+        }
+    }
+
+    private fun startAdvertising() {
+        if (advertising || !running) return
+        val advertiser = adapter?.bluetoothLeAdvertiser
+        if (advertiser == null) {
+            store.setLastError("This watch cannot advertise over Bluetooth LE")
+            return
+        }
+        val settings = AdvertiseSettings.Builder()
+            .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_POWER)
+            .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM)
+            .setConnectable(true)
+            .setTimeout(0)
+            .build()
+        val data = AdvertiseData.Builder().apply {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                // Soliciting ANCS is what makes iOS show the watch in Settings › Bluetooth.
+                addServiceSolicitationUuid(ParcelUuid(Ancs.SERVICE))
+            } else {
+                addServiceUuid(ParcelUuid(WRISTLINK_SERVICE_UUID))
+            }
+        }.build()
+        val scanResponse = AdvertiseData.Builder().setIncludeDeviceName(advertiseWithName).build()
+        advertiser.startAdvertising(settings, data, scanResponse, advertiseCallback)
+        advertising = true
+    }
+
+    private fun stopAdvertising() {
+        if (!advertising) return
+        runCatching { adapter?.bluetoothLeAdvertiser?.stopAdvertising(advertiseCallback) }
+        advertising = false
+    }
+
+    // ---------------------------------------------------------------- client session
+
+    private suspend fun onIncomingConnection(device: BluetoothDevice) {
+        if (!running) return
+        val current = session
+        if (current != null) {
+            // A pending background (autoConnect) attempt is replaced by the live incoming link.
+            // Anything else (including our own outgoing connection showing up here) is left alone.
+            if (!(current.autoConnect && current.state.value == GattSession.State.CONNECTING)) return
+            sessionJob?.cancelAndJoin()
+        }
+        connect(device, autoConnect = false)
+    }
+
+    private fun reconnectToSavedIphone() {
+        val address = savedIphoneAddress ?: return
+        if (session != null || !running) return
+        val device = runCatching { adapter?.getRemoteDevice(address) }.getOrNull() ?: return
+        connect(device, autoConnect = true)
+    }
+
+    private fun connect(device: BluetoothDevice, autoConnect: Boolean) {
+        if (session != null) return
+        val s = GattSession(context, device, autoConnect)
+        session = s
+        sessionJob = scope.launch {
+            try {
+                runSession(s)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "session ended", e)
+                store.setLastError(e.message ?: e.javaClass.simpleName)
+            } finally {
+                s.close()
+                if (session === s) {
+                    session = null
+                    controlPoint = null
+                    pendingResponse?.cancel()
+                    pendingResponse = null
+                    assembler.reset()
+                }
+                if (running) onSessionEnded()
+            }
+        }
+    }
+
+    private fun onSessionEnded() {
+        startAdvertising()
+        store.setState(if (savedIphoneAddress != null) LinkState.Reconnecting("iPhone") else LinkState.WaitingForIphone)
+        scope.launch {
+            delay(RECONNECT_DELAY_MS)
+            reconnectToSavedIphone()
+        }
+    }
+
+    private suspend fun runSession(s: GattSession) = coroutineScope {
+        val name = s.device.name ?: "iPhone"
+        if (!s.autoConnect) store.setState(LinkState.Connecting(name))
+        s.connect()
+        if (!s.awaitConnected()) throw IOException("Could not connect to $name")
+        store.setState(LinkState.Connecting(name))
+        stopAdvertising()
+
+        runCatching { s.requestMtu(DESIRED_MTU) } // larger packets = fewer Data Source fragments
+
+        var ancs = s.discoverServices().firstOrNull { it.uuid == Ancs.SERVICE }
+        if (ancs == null) {
+            store.setState(LinkState.Pairing(name))
+            if (!Bonding.ensureBonded(context, s.device)) throw IOException("Pairing with $name failed")
+            s.refreshServiceCache()
+            ancs = s.discoverServices().firstOrNull { it.uuid == Ancs.SERVICE }
+                ?: throw IOException("$name does not offer notifications (ANCS). Is it an iPhone?")
+        }
+        val notificationSource = ancs.getCharacteristic(Ancs.NOTIFICATION_SOURCE)
+            ?: throw IOException("ANCS Notification Source missing")
+        val dataSource = ancs.getCharacteristic(Ancs.DATA_SOURCE) ?: throw IOException("ANCS Data Source missing")
+        val cp = ancs.getCharacteristic(Ancs.CONTROL_POINT) ?: throw IOException("ANCS Control Point missing")
+
+        // Subscribe to Data Source first so no attribute response can be missed.
+        try {
+            s.enableNotifications(dataSource)
+            s.enableNotifications(notificationSource)
+        } catch (e: GattStatusException) {
+            if (!e.isAuthError) throw e
+            store.setState(LinkState.Pairing(name))
+            if (!Bonding.ensureBonded(context, s.device)) throw IOException("Pairing with $name failed")
+            s.enableNotifications(dataSource)
+            s.enableNotifications(notificationSource)
+        }
+
+        prefs.edit { putString(KEY_ADDRESS, s.device.address) }
+        controlPoint = cp
+        // iOS re-sends every current notification (flagged PreExisting) after subscribing.
+        store.clear()
+        notifier.cancelAll()
+        store.setState(LinkState.Connected(name))
+
+        val events = Channel<NotificationEvent>(Channel.UNLIMITED)
+        val worker = launch {
+            for (ev in events) {
+                try {
+                    handleEvent(s, cp, ev)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "could not handle $ev", e)
+                }
+            }
+        }
+
+        for (n in s.notifications) { // ends when the link drops
+            when (n.characteristic) {
+                Ancs.DATA_SOURCE -> assembler.feed(n.value)?.let { pendingResponse?.complete(it) }
+                Ancs.NOTIFICATION_SOURCE -> NotificationEvent.parse(n.value)?.let { events.trySend(it) }
+            }
+        }
+        events.close()
+        worker.cancel()
+    }
+
+    private suspend fun handleEvent(s: GattSession, cp: BluetoothGattCharacteristic, ev: NotificationEvent) {
+        if (ev.eventId == Ancs.EVENT_REMOVED) {
+            store.remove(ev.uid)
+            notifier.cancel(ev.uid)
+            return
+        }
+        val attrs = request(
+            s, cp, AncsCommands.getNotificationAttributes(ev.uid),
+            Ancs.CMD_GET_NOTIFICATION_ATTRIBUTES, AncsCommands.NOTIFICATION_ATTRIBUTES.size,
+        ) as? AncsResponse.NotificationAttributes ?: return
+        if (attrs.uid != ev.uid) return
+
+        val a = attrs.attributes
+        val appId = a[Ancs.ATTR_APP_IDENTIFIER].orEmpty()
+        val notification = IphoneNotification(
+            uid = ev.uid,
+            appId = appId,
+            appName = appName(s, cp, appId),
+            category = ev.category,
+            title = a[Ancs.ATTR_TITLE].orEmpty(),
+            subtitle = a[Ancs.ATTR_SUBTITLE].orEmpty(),
+            message = a[Ancs.ATTR_MESSAGE].orEmpty(),
+            timestampMillis = IphoneNotification.parseAncsDate(a[Ancs.ATTR_DATE]),
+            positiveLabel = a[Ancs.ATTR_POSITIVE_ACTION_LABEL]?.takeIf { it.isNotBlank() },
+            negativeLabel = a[Ancs.ATTR_NEGATIVE_ACTION_LABEL]?.takeIf { it.isNotBlank() },
+            flags = ev.flags,
+        )
+        store.upsert(notification)
+        notifier.post(notification, alert = ev.eventId == Ancs.EVENT_ADDED && !ev.isPreExisting && !ev.isSilent)
+    }
+
+    private suspend fun appName(s: GattSession, cp: BluetoothGattCharacteristic, appId: String): String {
+        if (appId.isEmpty()) return "iPhone"
+        appNames[appId]?.let { return it }
+        val response = request(
+            s, cp, AncsCommands.getAppAttributes(appId), Ancs.CMD_GET_APP_ATTRIBUTES, 1,
+        ) as? AncsResponse.AppAttributes
+        val name = response?.attributes?.get(Ancs.APP_ATTR_DISPLAY_NAME)?.takeIf { it.isNotBlank() }
+            ?: appId.substringAfterLast('.')
+        appNames[appId] = name
+        return name
+    }
+
+    /** Writes one Control Point command and waits for its reassembled Data Source response. */
+    private suspend fun request(
+        s: GattSession, cp: BluetoothGattCharacteristic, command: ByteArray, commandId: Int, attributeCount: Int,
+    ): AncsResponse? = controlMutex.withLock {
+        val response = CompletableDeferred<AncsResponse>()
+        pendingResponse = response
+        assembler.expect(commandId, attributeCount)
+        try {
+            s.write(cp, command)
+            withTimeoutOrNull(RESPONSE_TIMEOUT_MS) { response.await() }
+        } catch (e: GattStatusException) {
+            // e.g. 0xA2 "invalid parameter" when the notification was removed in the meantime
+            Log.d(TAG, "ANCS command $commandId rejected: ${e.status}")
+            null
+        } finally {
+            pendingResponse = null
+            assembler.reset()
+        }
+    }
+
+    companion object {
+        private const val TAG = "IphoneLink"
+        private const val KEY_ADDRESS = "iphone_address"
+        private const val DESIRED_MTU = 185
+        private const val RESPONSE_TIMEOUT_MS = 5_000L
+        private const val RECONNECT_DELAY_MS = 2_000L
+
+        /** Wristlink's own GATT service (for the upcoming iPhone companion app). */
+        val WRISTLINK_SERVICE_UUID: UUID = UUID.fromString("5a1e0001-7c6b-4d2a-9f3e-8b1d2c3a4f50")
+        val PROTOCOL_VERSION_UUID: UUID = UUID.fromString("5a1e0002-7c6b-4d2a-9f3e-8b1d2c3a4f50")
+        const val PROTOCOL_VERSION: Byte = 1
+    }
+}

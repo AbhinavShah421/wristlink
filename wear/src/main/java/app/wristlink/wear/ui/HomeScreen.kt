@@ -1,0 +1,154 @@
+package app.wristlink.wear.ui
+
+import android.text.format.DateFormat
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
+import androidx.wear.compose.foundation.lazy.items
+import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
+import androidx.wear.compose.material.Chip
+import androidx.wear.compose.material.ChipDefaults
+import androidx.wear.compose.material.CompactChip
+import androidx.wear.compose.material.ListHeader
+import androidx.wear.compose.material.MaterialTheme
+import androidx.wear.compose.material.PositionIndicator
+import androidx.wear.compose.material.Scaffold
+import androidx.wear.compose.material.Text
+import androidx.wear.compose.material.TimeText
+import androidx.wear.compose.material.TitleCard
+import app.wristlink.wear.R
+import app.wristlink.wear.ancs.Ancs
+import app.wristlink.wear.data.IphoneNotification
+import app.wristlink.wear.data.LinkState
+import java.util.Date
+
+@Composable
+fun HomeScreen(
+    state: LinkState,
+    notifications: List<IphoneNotification>,
+    lastError: String?,
+    permissionsGranted: Boolean,
+    hasPairedIphone: Boolean,
+    onGrantPermissions: () -> Unit,
+    onAction: (uid: Long, actionId: Int) -> Unit,
+    onForget: () -> Unit,
+) {
+    val listState = rememberScalingLazyListState()
+    Scaffold(
+        timeText = { TimeText() },
+        positionIndicator = { PositionIndicator(scalingLazyListState = listState) },
+    ) {
+        ScalingLazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+            item { ListHeader { Text(stringResource(R.string.app_name)) } }
+
+            if (!permissionsGranted) {
+                item {
+                    Chip(
+                        onClick = onGrantPermissions,
+                        label = { Text(stringResource(R.string.grant_permissions)) },
+                        secondaryLabel = { Text(stringResource(R.string.grant_permissions_hint)) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            } else {
+                item {
+                    Chip(
+                        onClick = {},
+                        label = { Text(state.describe(), maxLines = 2) },
+                        colors = if (state is LinkState.Connected) ChipDefaults.primaryChipColors() else ChipDefaults.secondaryChipColors(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+
+            if (lastError != null) {
+                item { Hint(lastError, error = true) }
+            }
+
+            if (permissionsGranted && state is LinkState.WaitingForIphone) {
+                item { Hint(stringResource(R.string.pairing_hint)) }
+            }
+
+            if (state is LinkState.Connected && notifications.isEmpty()) {
+                item { Hint(stringResource(R.string.no_notifications)) }
+            }
+
+            items(notifications, key = { it.uid }) { n -> NotificationCard(n, onAction) }
+
+            if (hasPairedIphone) {
+                item {
+                    Chip(
+                        onClick = onForget,
+                        label = { Text(stringResource(R.string.forget_iphone)) },
+                        colors = ChipDefaults.secondaryChipColors(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Hint(text: String, error: Boolean = false) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.caption3,
+        color = if (error) MaterialTheme.colors.error else MaterialTheme.colors.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+    )
+}
+
+@Composable
+private fun NotificationCard(n: IphoneNotification, onAction: (Long, Int) -> Unit) {
+    var expanded by remember(n.uid) { mutableStateOf(false) }
+    val context = LocalContext.current
+    TitleCard(
+        onClick = { expanded = !expanded },
+        title = { Text(n.appName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        time = n.timestampMillis?.let { millis -> { Text(DateFormat.getTimeFormat(context).format(Date(millis))) } },
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column {
+            Text(n.displayTitle, style = MaterialTheme.typography.title3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (n.body.isNotBlank()) {
+                Text(n.body, maxLines = if (expanded) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis)
+            }
+            if (expanded && (n.hasPositiveAction || n.hasNegativeAction)) {
+                Row(modifier = Modifier.padding(top = 4.dp)) {
+                    if (n.hasPositiveAction) {
+                        CompactChip(
+                            onClick = { onAction(n.uid, Ancs.ACTION_POSITIVE) },
+                            label = { Text(n.positiveLabel ?: stringResource(R.string.action_positive)) },
+                        )
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    if (n.hasNegativeAction) {
+                        CompactChip(
+                            onClick = { onAction(n.uid, Ancs.ACTION_NEGATIVE) },
+                            label = { Text(n.negativeLabel ?: stringResource(R.string.action_negative)) },
+                            colors = ChipDefaults.secondaryChipColors(),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
