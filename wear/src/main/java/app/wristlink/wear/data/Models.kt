@@ -87,6 +87,29 @@ class LinkStore {
 
     fun updateMedia(transform: (MediaState) -> MediaState) = _media.update { it?.let(transform) }
 
+    private val _companionConnected = MutableStateFlow(false)
+
+    /** True while the Wristlink iPhone app is connected. */
+    val companionConnected: StateFlow<Boolean> = _companionConnected.asStateFlow()
+
+    private val _findingIphone = MutableStateFlow(false)
+    val findingIphone: StateFlow<Boolean> = _findingIphone.asStateFlow()
+
+    private val _watchRinging = MutableStateFlow(false)
+    val watchRinging: StateFlow<Boolean> = _watchRinging.asStateFlow()
+
+    fun setCompanionConnected(connected: Boolean) {
+        _companionConnected.value = connected
+    }
+
+    fun setFindingIphone(finding: Boolean) {
+        _findingIphone.value = finding
+    }
+
+    fun setWatchRinging(ringing: Boolean) {
+        _watchRinging.value = ringing
+    }
+
     fun setState(state: LinkState) {
         _state.value = state
         if (state is LinkState.Connected) _lastError.value = null

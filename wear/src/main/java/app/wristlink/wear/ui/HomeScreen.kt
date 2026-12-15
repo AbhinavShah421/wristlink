@@ -46,11 +46,16 @@ fun HomeScreen(
     state: LinkState,
     notifications: List<IphoneNotification>,
     media: MediaState?,
+    companionConnected: Boolean,
+    findingIphone: Boolean,
+    watchRinging: Boolean,
     lastError: String?,
     permissionsGranted: Boolean,
     hasPairedIphone: Boolean,
     onGrantPermissions: () -> Unit,
     onOpenMedia: () -> Unit,
+    onFindIphone: (start: Boolean) -> Unit,
+    onStopWatchRinging: () -> Unit,
     onAction: (uid: Long, actionId: Int) -> Unit,
     onForget: () -> Unit,
 ) {
@@ -82,6 +87,17 @@ fun HomeScreen(
                 }
             }
 
+            if (watchRinging) {
+                item {
+                    Chip(
+                        onClick = onStopWatchRinging,
+                        label = { Text(stringResource(R.string.find_watch_stop)) },
+                        secondaryLabel = { Text(stringResource(R.string.find_watch_text), maxLines = 2) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+
             if (media != null) {
                 item {
                     Chip(
@@ -107,6 +123,23 @@ fun HomeScreen(
                         colors = ChipDefaults.secondaryChipColors(),
                         modifier = Modifier.fillMaxWidth(),
                     )
+                }
+            }
+
+            if (state is LinkState.Connected) {
+                item {
+                    if (companionConnected) {
+                        Chip(
+                            onClick = { onFindIphone(!findingIphone) },
+                            label = {
+                                Text(stringResource(if (findingIphone) R.string.find_iphone_stop else R.string.find_iphone))
+                            },
+                            colors = ChipDefaults.secondaryChipColors(),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else {
+                        Hint(stringResource(R.string.find_iphone_hint))
+                    }
                 }
             }
 

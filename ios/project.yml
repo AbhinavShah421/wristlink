@@ -1,0 +1,39 @@
+# XcodeGen spec: the CI generates Wristlink.xcodeproj from this file (no Mac needed locally).
+name: Wristlink
+options:
+  bundleIdPrefix: app.wristlink
+  deploymentTarget:
+    iOS: "15.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    TARGETED_DEVICE_FAMILY: "1"
+    # Unsigned build; SideStore signs it with your Apple ID when installing.
+    CODE_SIGNING_ALLOWED: "NO"
+    CODE_SIGNING_REQUIRED: "NO"
+    CODE_SIGN_IDENTITY: ""
+targets:
+  Wristlink:
+    type: application
+    platform: iOS
+    sources:
+      - path: Wristlink
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.wristlink.ios
+        GENERATE_INFOPLIST_FILE: "NO"
+        INFOPLIST_FILE: Wristlink/Info.plist
+    info:
+      path: Wristlink/Info.plist
+      properties:
+        CFBundleDisplayName: Wristlink
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        NSBluetoothAlwaysUsageDescription: Wristlink connects to your Wear OS watch over Bluetooth.
+        UIBackgroundModes:
+          - bluetooth-central
+          - audio

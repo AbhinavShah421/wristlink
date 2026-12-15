@@ -5,8 +5,6 @@ import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCharacteristic
-import android.bluetooth.BluetoothGattServer
-import android.bluetooth.BluetoothGattServerCallback
 import android.bluetooth.BluetoothGattService
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
@@ -16,6 +14,7 @@ import android.bluetooth.le.AdvertiseSettings
 import android.content.Context
 import android.os.Build
 import android.os.ParcelUuid
+import android.os.BatteryManager
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.edit
@@ -28,10 +27,14 @@ import app.wristlink.wear.ancs.AncsCommands
 import app.wristlink.wear.ancs.AncsResponse
 import app.wristlink.wear.ancs.DataSourceAssembler
 import app.wristlink.wear.ancs.NotificationEvent
+import app.wristlink.wear.companion.CompanionServer
+import app.wristlink.wear.companion.WireMessage
+import app.wristlink.wear.companion.Wristlink
 import app.wristlink.wear.data.IphoneNotification
 import app.wristlink.wear.data.LinkState
 import app.wristlink.wear.data.LinkStore
 import app.wristlink.wear.notify.WatchNotifier
+import app.wristlink.wear.notify.WatchRinger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -48,7 +51,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
-import java.util.UUID
 
 /**
  * Owns the Bluetooth link between the watch and the iPhone.
@@ -56,10 +58,11 @@ import java.util.UUID
  * How the link is made:
  *  1. The watch advertises as a BLE peripheral and *solicits* the ANCS service. iOS then lists the
  *     watch in Settings › Bluetooth, and the user taps it to connect.
- *  2. When the iPhone connects to our (minimal) GATT server, we open a GATT *client* back over the
+ *  2. When the iPhone connects to our GATT server ([CompanionServer]), we open a GATT *client* back over the
  *     same link, pair, and subscribe to ANCS on the iPhone.
  *  3. On the same link we also subscribe to AMS (media): what is playing, and remote commands.
- *  4. iOS reconnects to the bonded watch by itself whenever it sees the advertisement again, so we
+ *  4. The optional Wristlink iPhone app talks to the [Wristlink] service on our GATT server.
+ *  5. iOS reconnects to the bonded watch by itself whenever it sees the advertisement again, so we
  *     keep advertising whenever we are not connected.
  *
  * All state is confined to a single-threaded dispatcher, so no locking is needed beyond the
@@ -78,7 +81,16 @@ class IphoneLink(
     private val prefs = context.getSharedPreferences("iphone_link", Context.MODE_PRIVATE)
 
     private var running = false
-    private var server: BluetoothGattServer? = null
+    private val companion = CompanionServer(context, scope, object : CompanionServer.Listener {
+        override fun onLinkConnected(device: BluetoothDevice) {
+            scope.launch { onIncomingConnection(device) }
+        }
+
+        override fun onCompanionChanged(connected: Boolean) = onCompanionConnectionChanged(connected)
+
+        override fun onMessage(message: WireMessage) = onCompanionMessage(message)
+    })
+    private val ringer = WatchRinger(context, notifier, store) { stopWatchRinging() }
     private var advertising = false
     private var advertiseWithName = true
 
@@ -107,7 +119,7 @@ class IphoneLink(
                 return@launch
             }
             running = true
-            openServer()
+            btManager?.let { companion.open(it) }
             startAdvertising()
             store.setState(LinkState.WaitingForIphone)
             reconnectToSavedIphone()
@@ -119,8 +131,8 @@ class IphoneLink(
             running = false
             stopAdvertising()
             sessionJob?.cancelAndJoin()
-            server?.close()
-            server = null
+            companion.close()
+            ringer.stop()
             store.setState(LinkState.Stopped)
         }
     }
@@ -168,43 +180,57 @@ class IphoneLink(
         }
     }
 
-    // ---------------------------------------------------------------- GATT server & advertising
+    /** Asks the Wristlink iPhone app to ring the iPhone ([start] = true) or stop ringing. */
+    fun findIphone(start: Boolean) {
+        scope.launch {
+            val sent = companion.send(if (start) WireMessage.FindDeviceStart else WireMessage.FindDeviceStop)
+            store.setFindingIphone(start && sent)
+        }
+    }
 
-    private val serverCallback = object : BluetoothGattServerCallback() {
-        override fun onConnectionStateChange(device: BluetoothDevice, status: Int, newState: Int) {
-            if (newState == BluetoothProfile.STATE_CONNECTED) {
-                scope.launch { onIncomingConnection(device) }
+    /** Stops "find my watch" ringing here and tells the iPhone app it was found. */
+    fun stopWatchRinging() {
+        ringer.stop()
+        scope.launch { companion.send(WireMessage.FindDeviceStop) }
+    }
+
+    // ---------------------------------------------------------------- Wristlink iPhone app
+
+    private val companionSeen get() = prefs.getBoolean(KEY_COMPANION_SEEN, false)
+
+    private fun onCompanionConnectionChanged(connected: Boolean) {
+        store.setCompanionConnected(connected)
+        if (connected) {
+            if (!companionSeen) prefs.edit { putBoolean(KEY_COMPANION_SEEN, true) }
+            // The app has found us; no need to keep advertising while connected.
+            if (store.state.value is LinkState.Connected) stopAdvertising()
+            scope.launch { companion.send(watchStatus()) }
+        } else {
+            store.setFindingIphone(false)
+        }
+    }
+
+    private fun onCompanionMessage(message: WireMessage) {
+        when (message) {
+            WireMessage.FindDeviceStart -> ringer.start()
+            WireMessage.FindDeviceStop -> {
+                ringer.stop()
+                store.setFindingIphone(false) // the iPhone was found
             }
-        }
-
-        override fun onCharacteristicReadRequest(
-            device: BluetoothDevice, requestId: Int, offset: Int, characteristic: BluetoothGattCharacteristic,
-        ) {
-            val value = if (characteristic.uuid == PROTOCOL_VERSION_UUID) byteArrayOf(PROTOCOL_VERSION) else null
-            server?.sendResponse(
-                device, requestId,
-                if (value != null) BluetoothGatt.GATT_SUCCESS else BluetoothGatt.GATT_FAILURE,
-                offset,
-                value?.copyOfRange(minOf(offset, value.size), value.size),
-            )
+            WireMessage.StatusRequest -> scope.launch { companion.send(watchStatus()) }
+            is WireMessage.WatchStatus -> Unit // watch → phone only
         }
     }
 
-    private fun openServer() {
-        if (server != null) return
-        val srv = btManager?.openGattServer(context, serverCallback) ?: return
-        // A tiny service of our own, so the future iPhone companion app has something to find.
-        val service = BluetoothGattService(WRISTLINK_SERVICE_UUID, BluetoothGattService.SERVICE_TYPE_PRIMARY)
-        service.addCharacteristic(
-            BluetoothGattCharacteristic(
-                PROTOCOL_VERSION_UUID,
-                BluetoothGattCharacteristic.PROPERTY_READ,
-                BluetoothGattCharacteristic.PERMISSION_READ,
-            ),
+    private fun watchStatus(): WireMessage.WatchStatus {
+        val battery = context.getSystemService(BatteryManager::class.java)
+        return WireMessage.WatchStatus(
+            batteryPercent = battery?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: 0,
+            charging = battery?.isCharging ?: false,
         )
-        srv.addService(service)
-        server = srv
     }
+
+    // ---------------------------------------------------------------- advertising
 
     private val advertiseCallback = object : AdvertiseCallback() {
         override fun onStartSuccess(settingsInEffect: AdvertiseSettings) {
@@ -244,10 +270,14 @@ class IphoneLink(
                 // Soliciting ANCS is what makes iOS show the watch in Settings › Bluetooth.
                 addServiceSolicitationUuid(ParcelUuid(Ancs.SERVICE))
             } else {
-                addServiceUuid(ParcelUuid(WRISTLINK_SERVICE_UUID))
+                addServiceUuid(ParcelUuid(Wristlink.SERVICE))
             }
         }.build()
-        val scanResponse = AdvertiseData.Builder().setIncludeDeviceName(advertiseWithName).build()
+        // Our own service UUID lets the Wristlink iPhone app find the watch the first time.
+        val scanResponse = AdvertiseData.Builder()
+            .addServiceUuid(ParcelUuid(Wristlink.SERVICE))
+            .setIncludeDeviceName(advertiseWithName)
+            .build()
         advertiser.startAdvertising(settings, data, scanResponse, advertiseCallback)
         advertising = true
     }
@@ -323,7 +353,8 @@ class IphoneLink(
         s.connect()
         if (!s.awaitConnected()) throw IOException("Could not connect to $name")
         store.setState(LinkState.Connecting(name))
-        stopAdvertising()
+        // Until the Wristlink iPhone app has found us once, keep advertising so it can.
+        if (companionSeen) stopAdvertising()
 
         runCatching { s.requestMtu(DESIRED_MTU) } // larger packets = fewer Data Source fragments
 
@@ -505,9 +536,6 @@ class IphoneLink(
         private const val RESPONSE_TIMEOUT_MS = 5_000L
         private const val RECONNECT_DELAY_MS = 2_000L
 
-        /** Wristlink's own GATT service (for the upcoming iPhone companion app). */
-        val WRISTLINK_SERVICE_UUID: UUID = UUID.fromString("5a1e0001-7c6b-4d2a-9f3e-8b1d2c3a4f50")
-        val PROTOCOL_VERSION_UUID: UUID = UUID.fromString("5a1e0002-7c6b-4d2a-9f3e-8b1d2c3a4f50")
-        const val PROTOCOL_VERSION: Byte = 1
+        private const val KEY_COMPANION_SEEN = "companion_seen"
     }
 }

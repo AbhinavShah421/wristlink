@@ -32,6 +32,9 @@ class MainActivity : ComponentActivity() {
                 val state by app.store.state.collectAsState()
                 val notifications by app.store.notifications.collectAsState()
                 val media by app.store.media.collectAsState()
+                val companionConnected by app.store.companionConnected.collectAsState()
+                val findingIphone by app.store.findingIphone.collectAsState()
+                val watchRinging by app.store.watchRinging.collectAsState()
                 val lastError by app.store.lastError.collectAsState()
                 val navController = rememberSwipeDismissableNavController()
                 var granted by remember { mutableStateOf(Permissions.bluetoothGranted(this)) }
@@ -49,11 +52,16 @@ class MainActivity : ComponentActivity() {
                             state = state,
                             notifications = notifications,
                             media = media,
+                            companionConnected = companionConnected,
+                            findingIphone = findingIphone,
+                            watchRinging = watchRinging,
                             lastError = lastError,
                             permissionsGranted = granted,
                             hasPairedIphone = state is LinkState.Connected || app.link.savedIphoneAddress != null,
                             onGrantPermissions = { launcher.launch(Permissions.required()) },
                             onOpenMedia = { navController.navigate(ROUTE_MEDIA) },
+                            onFindIphone = app.link::findIphone,
+                            onStopWatchRinging = app.link::stopWatchRinging,
                             onAction = app.link::performAction,
                             onForget = app.link::forget,
                         )

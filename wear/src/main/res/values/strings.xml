@@ -21,4 +21,10 @@
     <string name="media_volume">Volume</string>
     <string name="media_volume_up">Volume up</string>
     <string name="media_volume_down">Volume down</string>
+    <string name="find_watch_title">Find my watch</string>
+    <string name="find_watch_text">Your iPhone is looking for this watch</string>
+    <string name="find_watch_stop">Found it</string>
+    <string name="find_iphone">Find my iPhone</string>
+    <string name="find_iphone_stop">Stop ringing iPhone</string>
+    <string name="find_iphone_hint">Install the Wristlink iPhone app to ring your iPhone from here</string>
 </resources>

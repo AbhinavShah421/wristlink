@@ -82,6 +82,31 @@ class WatchNotifier(private val context: Context) {
         }
     }
 
+    /** Shown while the iPhone app is ringing the watch; its action stops the ringing. */
+    @SuppressLint("MissingPermission")
+    fun showFindWatch() {
+        if (!nm.areNotificationsEnabled()) return
+        val stop = PendingIntent.getBroadcast(
+            context, FIND_WATCH_ID,
+            Intent(context, ActionReceiver::class.java).setAction(ActionReceiver.ACTION_STOP_RINGING),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val n = NotificationCompat.Builder(context, CHANNEL_CALLS)
+            .setSmallIcon(R.drawable.ic_stat_iphone)
+            .setContentTitle(context.getString(R.string.find_watch_title))
+            .setContentText(context.getString(R.string.find_watch_text))
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setSilent(true) // WatchRinger plays the sound
+            .setOngoing(true)
+            .setContentIntent(stop)
+            .addAction(0, context.getString(R.string.find_watch_stop), stop)
+            .build()
+        runCatching { nm.notify(FIND_WATCH_ID, n) }
+    }
+
+    fun cancelFindWatch() = nm.cancel(FIND_WATCH_ID)
+
     fun cancel(uid: Long) {
         nm.cancel(TAG, uid.toInt())
         posted -= uid
@@ -118,6 +143,7 @@ class WatchNotifier(private val context: Context) {
 
     companion object {
         const val STATUS_ID = 1
+        private const val FIND_WATCH_ID = 2
         private const val TAG = "iphone"
         const val CHANNEL_NOTIFICATIONS = "iphone_notifications"
         const val CHANNEL_CALLS = "iphone_calls"

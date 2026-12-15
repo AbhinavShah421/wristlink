@@ -12,7 +12,7 @@ paired accessories. No iPhone app is needed for notifications.
 |---|---|---|
 | 1 | iPhone notifications on the watch (ANCS), with actions and swipe-to-clear | **Implemented: needs real-device testing** |
 | 2 | Media controls: now playing, play/pause, skip, volume via buttons or bezel (AMS) | **Implemented: needs real-device testing** |
-| 3 | iPhone companion app (Swift, CoreBluetooth) with a custom GATT protocol | Planned |
+| 3 | iPhone companion app (Swift, CoreBluetooth): Find my iPhone ↔ Find my watch, watch battery; built in the cloud, installed with SideStore | **Implemented: not yet compiled (needs the GitHub cloud build) or device-tested** |
 | 4 | Health → Apple Health, contacts, find-my-device, camera shutter | Planned |
 
 ## How the link works
@@ -42,6 +42,28 @@ paired accessories. No iPhone app is needed for notifications.
 iOS reconnects to a bonded accessory on its own when it sees its advertisement again. That is why
 the watch keeps advertising whenever it is disconnected.
 
+## Repository layout
+
+| Path | What |
+|---|---|
+| `wear/` | Wear OS app (Kotlin, Compose for Wear) |
+| `ios/` | iPhone app (SwiftUI). `project.yml` is an [XcodeGen](https://github.com/yonaskolb/XcodeGen) spec: no Xcode project is committed |
+| `.github/workflows/` | Cloud builds: `wear.yml` (APK on Linux), `ios.yml` (unsigned `.ipa` on a macOS runner) |
+| `docs/INSTALL_IPHONE_SIDESTORE.md` | Installing the iPhone app without a Mac |
+
+## Wristlink protocol (watch ↔ iPhone app)
+
+The watch hosts GATT service `5a1e0001-…`. Its characteristics: `…0002` protocol version (read),
+`…0003` watch → phone (notify), `…0004` phone → watch (write). Both require an encrypted, bonded link.
+Each packet is one message, `[type][payload]`:
+
+| Type | Direction | Message |
+|---|---|---|
+| `0x10` | both | Find device: start ringing |
+| `0x11` | both | Find device: stop |
+| `0x20` | phone → watch | Status request |
+| `0x21` | watch → phone | Watch status: battery %, charging |
+
 ## Code map (`wear/`)
 
 | File | Purpose |
@@ -51,6 +73,8 @@ the watch keeps advertising whenever it is disconnected.
 | `ble/GattSession.kt` | Coroutine wrapper that serializes Android GATT operations |
 | `ble/Bonding.kt` | Waits for pairing to finish |
 | `ble/IphoneLink.kt` | Advertising, incoming connection, ANCS subscribe, notification pipeline |
+| `companion/` | Wristlink protocol and the GATT server the iPhone app talks to |
+| `notify/WatchRinger.kt` | Rings and vibrates the watch for "Find my watch" |
 | `ams/Ams.kt` | UUIDs and constants from Apple's AMS spec |
 | `ams/AmsProtocol.kt` | Entity Update parsing, registrations, `MediaState` (unit-tested) |
 | `notify/WatchNotifier.kt` | Native watch notifications and their actions |
