@@ -42,6 +42,10 @@ enum WireMessage: Equatable {
     case cameraShutter(delaySeconds: UInt8)
     case cameraResult(ok: Bool)
     case cameraSwitch
+    case artworkRequest(requestId: UInt32, title: String, artist: String, album: String)
+    case artworkBegin(requestId: UInt32, totalBytes: UInt32)
+    case artworkChunk(requestId: UInt32, offset: UInt32, data: Data)
+    case artworkEnd(requestId: UInt32, crc32: UInt32)
 
     /// type(1) + syncId(4) + offset(4)
     static let contactsChunkHeader = 9
@@ -64,6 +68,10 @@ enum WireMessage: Equatable {
     private static let cameraShutterType: UInt8 = 0x51
     private static let cameraResultType: UInt8 = 0x52
     private static let cameraSwitchType: UInt8 = 0x53
+    private static let artworkRequestType: UInt8 = 0x60
+    private static let artworkBeginType: UInt8 = 0x61
+    private static let artworkChunkType: UInt8 = 0x62
+    private static let artworkEndType: UInt8 = 0x63
 
     func encode() -> Data {
         var w = ByteWriter()
@@ -125,6 +133,26 @@ enum WireMessage: Equatable {
             w.u8(ok ? 1 : 0)
         case .cameraSwitch:
             w.u8(Self.cameraSwitchType)
+        case let .artworkRequest(requestId, title, artist, album):
+            w.u8(Self.artworkRequestType)
+            w.u32(requestId)
+            for field in [title, artist, album] {
+                w.bytes(Data(field.utf8))
+                w.u8(0)
+            }
+        case let .artworkBegin(requestId, totalBytes):
+            w.u8(Self.artworkBeginType)
+            w.u32(requestId)
+            w.u32(totalBytes)
+        case let .artworkChunk(requestId, offset, chunk):
+            w.u8(Self.artworkChunkType)
+            w.u32(requestId)
+            w.u32(offset)
+            w.bytes(chunk)
+        case let .artworkEnd(requestId, crc):
+            w.u8(Self.artworkEndType)
+            w.u32(requestId)
+            w.u32(crc)
         }
         return w.data
     }
@@ -185,9 +213,49 @@ enum WireMessage: Equatable {
             return .cameraResult(ok: ok != 0)
         case cameraSwitchType:
             return .cameraSwitch
+        case artworkRequestType:
+            guard let requestId = r.u32() else { return nil }
+            // Three NUL-terminated UTF-8 fields: title, artist, album.
+            let parts = [UInt8](r.rest()).split(separator: 0, omittingEmptySubsequences: false)
+            guard parts.count >= 4 else { return nil }
+            let fields = parts.prefix(3).map { String(decoding: $0, as: UTF8.self) }
+            return .artworkRequest(requestId: requestId, title: fields[0], artist: fields[1], album: fields[2])
+        case artworkBeginType:
+            guard let requestId = r.u32(), let total = r.u32() else { return nil }
+            return .artworkBegin(requestId: requestId, totalBytes: total)
+        case artworkChunkType:
+            guard let requestId = r.u32(), let offset = r.u32() else { return nil }
+            return .artworkChunk(requestId: requestId, offset: offset, data: r.rest())
+        case artworkEndType:
+            guard let requestId = r.u32(), let crc = r.u32() else { return nil }
+            return .artworkEnd(requestId: requestId, crc32: crc)
         default:
             return nil // unknown types are ignored so newer watches stay compatible
         }
+    }
+}
+
+/// Sends a file to the watch as begin / chunks / end, each chunk filling one write.
+/// The watch checks the CRC-32 before using it. An empty file is valid (it means "none").
+enum BlobTransfer {
+    @discardableResult
+    static func send(
+        _ blob: Data,
+        maxWriteLength: Int,
+        via send: (WireMessage) -> Bool,
+        begin: (_ totalBytes: UInt32) -> WireMessage,
+        chunk: (_ offset: UInt32, _ data: Data) -> WireMessage,
+        end: (_ crc32: UInt32) -> WireMessage
+    ) -> Bool {
+        guard send(begin(UInt32(blob.count))) else { return false }
+        let chunkSize = max(1, maxWriteLength - WireMessage.contactsChunkHeader)
+        var offset = 0
+        while offset < blob.count {
+            let stop = min(offset + chunkSize, blob.count)
+            guard send(chunk(UInt32(offset), blob.subdata(in: offset..<stop))) else { return false }
+            offset = stop
+        }
+        return send(end(CRC32.checksum(blob)))
     }
 }
 

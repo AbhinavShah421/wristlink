@@ -3,6 +3,7 @@ package app.wristlink.wear.companion
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WireProtocolTest {
@@ -28,6 +29,11 @@ class WireProtocolTest {
             WireMessage.CameraShutter(3),
             WireMessage.CameraResult(ok = false),
             WireMessage.CameraSwitch,
+            WireMessage.ArtworkRequest(7, "Clair de Lune", "Debussy", ""),
+            WireMessage.ArtworkRequest(8, "", "", ""),
+            WireMessage.ArtworkBegin(7, 9_000),
+            WireMessage.ArtworkChunk(7, 360, byteArrayOf(-1, -40)),
+            WireMessage.ArtworkEnd(7, 123),
             WireMessage.HealthBatch(
                 7,
                 listOf(
@@ -67,6 +73,24 @@ class WireProtocolTest {
             byteArrayOf(0x41, 0x2A, 0, 0, 0, 0x10, 0, 0, 0, 0x61, 0x62),
             WireMessage.ContactsChunk(42, 16, "ab".toByteArray()).encode(),
         )
+    }
+
+    @Test
+    fun encodesArtworkRequest() {
+        assertArrayEquals(
+            byteArrayOf(0x60, 7, 0, 0, 0) + "Song".toByteArray() + 0 + "Artist".toByteArray() + 0 + 0,
+            WireMessage.ArtworkRequest(7, "Song", "Artist", "").encode(),
+        )
+    }
+
+    @Test
+    fun artworkRequestFitsThePacket() {
+        val long = "Ω".repeat(200) // 2 bytes each in UTF-8
+        val r = WireMessage.artworkRequest(1, long, long, long, maxPayload = 182)
+        assertTrue(r.encode().size <= 182)
+        assertEquals(58, r.title.toByteArray().size) // (182 - 8) / 3 = 58, whole characters only
+        assertEquals("ab", WireMessage.truncateUtf8("abc", 2))
+        assertEquals("a", WireMessage.truncateUtf8("a😀", 4)) // never splits a 4-byte emoji
     }
 
     @Test

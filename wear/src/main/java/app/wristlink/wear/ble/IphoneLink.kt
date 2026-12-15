@@ -20,8 +20,12 @@ import android.util.Log
 import androidx.core.content.edit
 import app.wristlink.wear.ams.Ams
 import app.wristlink.wear.ams.AmsCommands
+import app.wristlink.wear.ams.ArtworkCache
 import app.wristlink.wear.ams.EntityUpdate
 import app.wristlink.wear.ams.MediaState
+import app.wristlink.wear.ams.TrackArtwork
+import app.wristlink.wear.ams.artworkKey
+import app.wristlink.wear.companion.BlobReceiver
 import app.wristlink.wear.ancs.Ancs
 import app.wristlink.wear.ancs.AncsCommands
 import app.wristlink.wear.ancs.AncsResponse
@@ -48,6 +52,10 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -71,7 +79,7 @@ import java.io.IOException
  * Control Point mutex that keeps one ANCS request outstanding at a time.
  */
 @SuppressLint("MissingPermission")
-@OptIn(ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 class IphoneLink(
     private val context: Context,
     private val store: LinkStore,
@@ -111,6 +119,22 @@ class IphoneLink(
     private var entityAttribute: BluetoothGattCharacteristic? = null
     private val entityAttributeMutex = Mutex()
 
+    private val artworkCache = ArtworkCache(ARTWORK_CACHE_SIZE)
+    private val artworkReceiver = BlobReceiver(ARTWORK_MAX_BYTES)
+    private var artworkKey: String? = null
+    private var artworkRequestId = 0L
+    private var pendingArtwork: Pair<Long, String>? = null
+
+    init {
+        // Title, artist and album arrive as separate updates; wait for them to settle.
+        scope.launch {
+            store.media.map { it?.artworkKey() }
+                .distinctUntilChanged()
+                .debounce(ARTWORK_SETTLE_MS)
+                .collect { onTrackChanged(it) }
+        }
+    }
+
     /** Address of the iPhone we last connected to, if any. */
     val savedIphoneAddress: String? get() = prefs.getString(KEY_ADDRESS, null)
 
@@ -145,6 +169,7 @@ class IphoneLink(
     fun forget() {
         scope.launch {
             prefs.edit { remove(KEY_ADDRESS) }
+            artworkCache.clear()
             sessionJob?.cancelAndJoin()
             store.clear()
             contacts.clear()
@@ -221,10 +246,12 @@ class IphoneLink(
             scope.launch {
                 companion.send(watchStatus())
                 companion.send(WireMessage.ContactsState(contacts.crc)) // phone resends if out of date
+                artworkKey?.let { if (it !in artworkCache) requestArtwork(it) }
             }
         } else {
             store.setFindingIphone(false)
             store.setCameraOpen(false)
+            pendingArtwork = null // ask again when the app is back
         }
     }
 
@@ -250,11 +277,43 @@ class IphoneLink(
             }
             is WireMessage.CameraState -> store.setCameraOpen(message.open)
             is WireMessage.CameraResult -> store.setPhotoResult(message.ok)
+            is WireMessage.ArtworkBegin -> artworkReceiver.begin(message.requestId, message.totalBytes)
+            is WireMessage.ArtworkChunk -> artworkReceiver.chunk(message.requestId, message.offset, message.data)
+            is WireMessage.ArtworkEnd -> onArtworkReceived(message)
             // watch → phone only
             is WireMessage.WatchStatus, is WireMessage.HealthBatch, is WireMessage.HealthSyncDone,
             WireMessage.HealthDataAvailable, is WireMessage.ContactsState, is WireMessage.CameraShutter,
-            WireMessage.CameraSwitch -> Unit
+            WireMessage.CameraSwitch, is WireMessage.ArtworkRequest -> Unit
         }
+    }
+
+    // ---------------------------------------------------------------- album art
+
+    private fun onTrackChanged(key: String?) {
+        artworkKey = key
+        val cached = key?.let { artworkCache[it] }
+        store.setArtwork(cached?.takeIf { it.isNotEmpty() }?.let { TrackArtwork(key, it) })
+        if (key != null && cached == null) scope.launch { requestArtwork(key) }
+    }
+
+    /** Asks the iPhone app to look up cover art; it answers with a (possibly empty) JPEG transfer. */
+    private suspend fun requestArtwork(key: String) {
+        if (!companion.isCompanionConnected || pendingArtwork?.second == key) return
+        val media = store.media.value ?: return
+        val id = ++artworkRequestId
+        pendingArtwork = id to key
+        val request = WireMessage.artworkRequest(id, media.title, media.artist, media.album, companion.maxPayload)
+        if (!companion.send(request)) pendingArtwork = null
+    }
+
+    private fun onArtworkReceived(end: WireMessage.ArtworkEnd) {
+        val bytes = artworkReceiver.end(end.requestId, end.crc32)
+        val (id, key) = pendingArtwork ?: return
+        if (id != end.requestId) return // a reply to an older request; a newer one is on its way
+        pendingArtwork = null
+        if (bytes == null) return // damaged in transit: ask again next time this album plays
+        artworkCache[key] = bytes
+        if (key == artworkKey && bytes.isNotEmpty()) store.setArtwork(TrackArtwork(key, bytes))
     }
 
     // ---------------------------------------------------------------- health sync
@@ -604,5 +663,8 @@ class IphoneLink(
         private const val KEY_COMPANION_SEEN = "companion_seen"
         private const val HEALTH_SYNC_LIMIT = 500
         private const val HEALTH_NUDGE_INTERVAL_MS = 5 * 60_000L
+        private const val ARTWORK_SETTLE_MS = 800L
+        private const val ARTWORK_CACHE_SIZE = 8
+        private const val ARTWORK_MAX_BYTES = 64 * 1024
     }
 }

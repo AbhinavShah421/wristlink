@@ -1,6 +1,7 @@
 package app.wristlink.wear.data
 
 import app.wristlink.wear.ams.MediaState
+import app.wristlink.wear.ams.TrackArtwork
 import app.wristlink.wear.ancs.Ancs
 import app.wristlink.wear.contacts.Contact
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -90,6 +91,15 @@ class LinkStore {
     }
 
     fun updateMedia(transform: (MediaState) -> MediaState) = _media.update { it?.let(transform) }
+
+    private val _artwork = MutableStateFlow<TrackArtwork?>(null)
+
+    /** Cover art for what is playing, sent by the Wristlink iPhone app; null if none. */
+    val artwork: StateFlow<TrackArtwork?> = _artwork.asStateFlow()
+
+    fun setArtwork(artwork: TrackArtwork?) {
+        _artwork.value = artwork
+    }
 
     private val _companionConnected = MutableStateFlow(false)
 

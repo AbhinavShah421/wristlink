@@ -16,6 +16,7 @@ paired accessories. No iPhone app is needed for notifications.
 | 4a | Find my iPhone ↔ Find my watch | **Implemented: needs device testing** |
 | 4b | Health → Apple Health: heart rate, steps, distance | **Implemented: needs device testing** |
 | 4c | Contacts (iPhone → watch) and camera remote (watch shutter for the iPhone camera) | **Implemented: needs device testing** |
+| 4d | Album art on Now Playing, looked up by the iPhone app | **Implemented: needs device testing** |
 
 ## How the link works
 
@@ -78,6 +79,10 @@ Each packet is one message, `[type][payload]`:
 | `0x51` | watch → phone | Camera shutter: delay seconds u8 |
 | `0x52` | phone → watch | Camera result: saved u8 |
 | `0x53` | watch → phone | Camera switch (front/back) |
+| `0x60` | watch → phone | Artwork request: id u32, then title, artist, album as NUL-terminated UTF-8 |
+| `0x61` | phone → watch | Artwork begin: id u32, total bytes u32 (0 = none found) |
+| `0x62` | phone → watch | Artwork chunk: id u32, offset u32, JPEG bytes |
+| `0x63` | phone → watch | Artwork end: id u32, CRC-32 u32 |
 
 All integers are little-endian. The record types are 1 = heart rate (bpm), 2 = steps, and
 3 = distance (m). Each HealthKit sample gets the sync identifier `wristlink.<epoch>.<id>`, so
@@ -102,6 +107,8 @@ The contacts blob is UTF-8 text with one contact per line:
 | `notify/WatchRinger.kt` | Rings and vibrates the watch for "Find my watch" |
 | `ams/Ams.kt` | UUIDs and constants from Apple's AMS spec |
 | `ams/AmsProtocol.kt` | Entity Update parsing, registrations, `MediaState` (unit-tested) |
+| `ams/Artwork.kt` | Album key and small LRU cache for cover art |
+| `companion/BlobReceiver.kt` | Reassembles chunked files (contacts, artwork) and checks their CRC-32 |
 | `notify/WatchNotifier.kt` | Native watch notifications and their actions |
 | `service/LinkService.kt` | `connectedDevice` foreground service that keeps the link alive |
 | `ui/HomeScreen.kt` | Status, Now Playing chip, notification list, permissions |
@@ -139,7 +146,9 @@ To debug: `adb logcat -s IphoneLink`.
   Afterwards it can be used with the iPhone. No app can avoid this.
 - **No replying to iMessage/SMS**: ANCS only exposes a positive and a negative action.
 - **Media**: AMS has no absolute volume or seek, only volume up/down steps and skip. Album art is not
-  available over AMS; it will come with the companion app.
+  part of AMS, and iOS does not let apps read another app's artwork, so the iPhone app looks the
+  cover up by name in Apple's iTunes catalogue. Usually right for music; often missing for
+  podcasts, radio and videos. Needs the iPhone app running (it can be in the background).
 - **Health**: no sleep data. Health Services doesn't provide it, and Samsung's sensor SDK needs
   partner approval. Heart rate is recorded only as often as the watch measures it (see the Samsung
   Health heart-rate setting). Data waits on the watch for up to 14 days if the iPhone is away.

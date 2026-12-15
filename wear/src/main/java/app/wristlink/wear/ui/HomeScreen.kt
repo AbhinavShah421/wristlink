@@ -1,12 +1,15 @@
 package app.wristlink.wear.ui
 
 import android.text.format.DateFormat
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -14,6 +17,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -47,6 +53,7 @@ fun HomeScreen(
     state: LinkState,
     notifications: List<IphoneNotification>,
     media: MediaState?,
+    artwork: ImageBitmap?,
     companionConnected: Boolean,
     findingIphone: Boolean,
     watchRinging: Boolean,
@@ -112,10 +119,19 @@ fun HomeScreen(
                     Chip(
                         onClick = onOpenMedia,
                         icon = {
-                            Icon(
-                                painterResource(if (media.isPlaying) R.drawable.ic_pause else R.drawable.ic_play),
-                                contentDescription = null,
-                            )
+                            if (artwork != null && media.hasPlayer) {
+                                Image(
+                                    bitmap = artwork,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.size(ChipDefaults.LargeIconSize).clip(CircleShape),
+                                )
+                            } else {
+                                Icon(
+                                    painterResource(if (media.isPlaying) R.drawable.ic_pause else R.drawable.ic_play),
+                                    contentDescription = null,
+                                )
+                            }
                         },
                         label = { Text(stringResource(R.string.media_now_playing)) },
                         secondaryLabel = {

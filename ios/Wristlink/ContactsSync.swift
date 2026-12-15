@@ -81,16 +81,15 @@ final class ContactsSync: ObservableObject {
     }
 
     private func transfer(_ blob: Data, count: Int) {
+        guard let send else { return }
         let syncId = UInt32.random(in: 1...UInt32.max)
-        guard send?(.contactsBegin(syncId: syncId, totalBytes: UInt32(blob.count))) == true else { return }
-        let chunkSize = max(1, maxWriteLength() - WireMessage.contactsChunkHeader)
-        var offset = 0
-        while offset < blob.count {
-            let end = min(offset + chunkSize, blob.count)
-            _ = send?(.contactsChunk(syncId: syncId, offset: UInt32(offset), data: blob.subdata(in: offset..<end)))
-            offset = end
-        }
-        _ = send?(.contactsEnd(syncId: syncId, crc32: CRC32.checksum(blob)))
+        let sent = BlobTransfer.send(
+            blob, maxWriteLength: maxWriteLength(), via: send,
+            begin: { .contactsBegin(syncId: syncId, totalBytes: $0) },
+            chunk: { .contactsChunk(syncId: syncId, offset: $0, data: $1) },
+            end: { .contactsEnd(syncId: syncId, crc32: $0) }
+        )
+        guard sent else { return }
         sentThisConnection = true
         status = count > 0 ? "Sent \(count) contacts to the watch" : "Contacts removed from the watch"
     }

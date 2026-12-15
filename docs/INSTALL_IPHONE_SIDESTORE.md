@@ -52,12 +52,16 @@ When Wristlink opens, allow **Bluetooth** and **Notifications**.
 > If **Connect Apple Health** shows an error about a missing entitlement, health sync needs the
 > paid developer account (TestFlight route). Everything else keeps working.
 
-## Contacts and camera remote
+## Contacts, camera remote and album art
 
 - **Contacts:** turn on *Sync contacts to watch* in the iPhone app and allow access. The watch
   gets a **Contacts** entry. Turning the switch off deletes the watch's copy.
 - **Camera remote:** on the iPhone tap *Camera remote*. On the watch open **Camera remote**, then
   press the big button (optionally with the 3 s timer). Photos go to the iPhone's photo library.
+- **Album art:** on by default (*Music › Album art on watch*). The cover appears behind
+  **Now playing** and on its chip a second or two after a track starts. The iPhone sends the
+  song, artist and album names to Apple's iTunes search to find it; turn the switch off if you
+  don't want that.
 
 ## Keeping it working
 

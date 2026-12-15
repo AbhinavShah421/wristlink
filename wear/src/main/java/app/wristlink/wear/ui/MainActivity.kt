@@ -42,6 +42,7 @@ class MainActivity : ComponentActivity() {
                 val state by app.store.state.collectAsState()
                 val notifications by app.store.notifications.collectAsState()
                 val media by app.store.media.collectAsState()
+                val artwork = rememberArtwork(app.store.artwork.collectAsState().value)
                 val companionConnected by app.store.companionConnected.collectAsState()
                 val findingIphone by app.store.findingIphone.collectAsState()
                 val watchRinging by app.store.watchRinging.collectAsState()
@@ -80,6 +81,7 @@ class MainActivity : ComponentActivity() {
                             state = state,
                             notifications = notifications,
                             media = media,
+                            artwork = artwork,
                             companionConnected = companionConnected,
                             findingIphone = findingIphone,
                             watchRinging = watchRinging,
@@ -105,7 +107,7 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                     composable(ROUTE_MEDIA) {
-                        NowPlayingScreen(media = media, onCommand = app.link::sendMediaCommand)
+                        NowPlayingScreen(media = media, artwork = artwork, onCommand = app.link::sendMediaCommand)
                     }
                     composable(ROUTE_CONTACTS) {
                         ContactsScreen(contacts) { index ->

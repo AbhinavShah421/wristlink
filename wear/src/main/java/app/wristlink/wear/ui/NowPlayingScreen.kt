@@ -1,6 +1,8 @@
 package app.wristlink.wear.ui
 
 import android.os.SystemClock
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,7 +23,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.rotary.onRotaryScrollEvent
 import androidx.compose.ui.res.painterResource
@@ -47,7 +54,7 @@ import kotlin.math.roundToInt
 private const val ROTARY_STEP_PX = 48f
 
 @Composable
-fun NowPlayingScreen(media: MediaState?, onCommand: (Int) -> Unit) {
+fun NowPlayingScreen(media: MediaState?, artwork: ImageBitmap?, onCommand: (Int) -> Unit) {
     val focusRequester = remember { FocusRequester() }
     var rotary by remember { mutableFloatStateOf(0f) }
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
@@ -76,6 +83,20 @@ fun NowPlayingScreen(media: MediaState?, onCommand: (Int) -> Unit) {
             .focusRequester(focusRequester)
             .focusable(),
     ) {
+        if (artwork != null && media?.hasPlayer == true) {
+            Image(
+                bitmap = artwork,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize().alpha(0.55f),
+            )
+            // Darken towards the middle so the text and buttons stay readable.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Brush.radialGradient(listOf(Color.Black.copy(alpha = 0.75f), Color.Black.copy(alpha = 0.35f)))),
+            )
+        }
         when {
             media == null -> Message(stringResource(R.string.media_unavailable))
             !media.hasPlayer -> Message(stringResource(R.string.media_nothing_playing))

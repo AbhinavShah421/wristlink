@@ -83,6 +83,22 @@ sealed interface WireMessage {
     /** Watch → phone: switch between front and back camera. */
     data object CameraSwitch : WireMessage
 
+    /** Watch → phone: please send cover art for this track (fields are truncated to fit a packet). */
+    data class ArtworkRequest(val requestId: Long, val title: String, val artist: String, val album: String) : WireMessage
+
+    /** Phone → watch: a JPEG of [totalBytes] follows (0 = no artwork found). */
+    data class ArtworkBegin(val requestId: Long, val totalBytes: Long) : WireMessage
+
+    class ArtworkChunk(val requestId: Long, val offset: Long, val data: ByteArray) : WireMessage {
+        override fun equals(other: Any?) = other is ArtworkChunk && other.requestId == requestId &&
+            other.offset == offset && other.data.contentEquals(data)
+
+        override fun hashCode() = (requestId * 31 + offset).hashCode() * 31 + data.contentHashCode()
+        override fun toString() = "ArtworkChunk(requestId=$requestId, offset=$offset, ${data.size} bytes)"
+    }
+
+    data class ArtworkEnd(val requestId: Long, val crc32: Long) : WireMessage
+
     fun encode(): ByteArray = when (this) {
         is HealthSyncRequest -> buffer(5).put(TYPE_HEALTH_SYNC_REQUEST).putU32(afterId).array()
         is HealthBatch -> {
@@ -112,6 +128,18 @@ sealed interface WireMessage {
         is CameraShutter -> byteArrayOf(TYPE_CAMERA_SHUTTER, delaySeconds.coerceIn(0, 255).toByte())
         is CameraResult -> byteArrayOf(TYPE_CAMERA_RESULT, (if (ok) 1 else 0).toByte())
         CameraSwitch -> byteArrayOf(TYPE_CAMERA_SWITCH)
+        is ArtworkRequest -> {
+            val fields = listOf(title, artist, album).map { it.toByteArray(Charsets.UTF_8) }
+            buffer(5 + fields.sumOf { it.size + 1 }).apply {
+                put(TYPE_ARTWORK_REQUEST)
+                putU32(requestId)
+                fields.forEach { put(it).put(0) }
+            }.array()
+        }
+        is ArtworkBegin -> buffer(9).put(TYPE_ARTWORK_BEGIN).putU32(requestId).putU32(totalBytes).array()
+        is ArtworkChunk -> buffer(CONTACTS_CHUNK_HEADER + data.size)
+            .put(TYPE_ARTWORK_CHUNK).putU32(requestId).putU32(offset).put(data).array()
+        is ArtworkEnd -> buffer(9).put(TYPE_ARTWORK_END).putU32(requestId).putU32(crc32).array()
         FindDeviceStart -> byteArrayOf(TYPE_FIND_START)
         FindDeviceStop -> byteArrayOf(TYPE_FIND_STOP)
         StatusRequest -> byteArrayOf(TYPE_STATUS_REQUEST)
@@ -140,6 +168,35 @@ sealed interface WireMessage {
         const val TYPE_CAMERA_SHUTTER: Byte = 0x51
         const val TYPE_CAMERA_RESULT: Byte = 0x52
         const val TYPE_CAMERA_SWITCH: Byte = 0x53
+        const val TYPE_ARTWORK_REQUEST: Byte = 0x60
+        const val TYPE_ARTWORK_BEGIN: Byte = 0x61
+        const val TYPE_ARTWORK_CHUNK: Byte = 0x62
+        const val TYPE_ARTWORK_END: Byte = 0x63
+
+        /**
+         * Builds an [ArtworkRequest] that fits in [maxPayload] bytes, cutting each text field
+         * (on a UTF-8 character boundary) to an equal share of the space.
+         */
+        fun artworkRequest(requestId: Long, title: String, artist: String, album: String, maxPayload: Int): ArtworkRequest {
+            val share = ((maxPayload - 8) / 3).coerceAtLeast(0) // type + id + three terminators
+            return ArtworkRequest(requestId, truncateUtf8(title, share), truncateUtf8(artist, share), truncateUtf8(album, share))
+        }
+
+        fun truncateUtf8(s: String, maxBytes: Int): String {
+            if (s.toByteArray(Charsets.UTF_8).size <= maxBytes) return s
+            val out = StringBuilder()
+            var used = 0
+            var i = 0
+            while (i < s.length) {
+                val cp = s.codePointAt(i)
+                val len = String(Character.toChars(cp)).toByteArray(Charsets.UTF_8).size
+                if (used + len > maxBytes) break
+                out.appendCodePoint(cp)
+                used += len
+                i += Character.charCount(cp)
+            }
+            return out.toString()
+        }
 
         /** type(1) + syncId(4) + offset(4) */
         const val CONTACTS_CHUNK_HEADER = 9
@@ -188,12 +245,35 @@ sealed interface WireMessage {
                 TYPE_CAMERA_SHUTTER -> if (b.size >= 2) CameraShutter(b[1].toInt() and 0xFF) else null
                 TYPE_CAMERA_RESULT -> if (b.size >= 2) CameraResult(b[1].toInt() != 0) else null
                 TYPE_CAMERA_SWITCH -> CameraSwitch
+                TYPE_ARTWORK_REQUEST -> decodeArtworkRequest(b)
+                TYPE_ARTWORK_BEGIN -> if (b.size >= 9) read(b).let { ArtworkBegin(it.getU32(), it.getU32()) } else null
+                TYPE_ARTWORK_CHUNK -> if (b.size >= CONTACTS_CHUNK_HEADER) {
+                    read(b).let { ArtworkChunk(it.getU32(), it.getU32(), b.copyOfRange(CONTACTS_CHUNK_HEADER, b.size)) }
+                } else {
+                    null
+                }
+                TYPE_ARTWORK_END -> if (b.size >= 9) read(b).let { ArtworkEnd(it.getU32(), it.getU32()) } else null
                 else -> null // unknown types are ignored, so newer peers stay compatible
             }
         }
 
         /** Reader positioned after the type byte. */
         private fun read(b: ByteArray): ByteBuffer = ByteBuffer.wrap(b, 1, b.size - 1).order(ByteOrder.LITTLE_ENDIAN)
+
+        private fun decodeArtworkRequest(b: ByteArray): ArtworkRequest? {
+            if (b.size < 5) return null
+            val id = read(b).getU32()
+            val fields = mutableListOf<String>()
+            var start = 5
+            for (i in 5 until b.size) {
+                if (b[i] == 0.toByte()) {
+                    fields += String(b, start, i - start, Charsets.UTF_8)
+                    start = i + 1
+                }
+            }
+            if (fields.size < 3) return null
+            return ArtworkRequest(id, fields[0], fields[1], fields[2])
+        }
 
         private fun decodeBatch(b: ByteArray): HealthBatch? {
             if (b.size < HEALTH_BATCH_HEADER) return null

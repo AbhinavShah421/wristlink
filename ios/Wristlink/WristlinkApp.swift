@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, ObservableObject {
     let health = HealthSync()
     let contacts = ContactsSync()
     let camera = CameraController()
+    let artwork = ArtworkProvider()
 
     /// True while this iPhone is asking the watch to ring.
     @Published var findingWatch = false
@@ -56,8 +57,19 @@ final class AppDelegate: NSObject, UIApplicationDelegate, ObservableObject {
             camera.capture(after: Int(delay))
         case .cameraSwitch:
             camera.switchCamera()
+        case let .artworkRequest(requestId, title, artist, album):
+            artwork.lookUp(title: title, artist: artist, album: album) { [weak self] jpeg in
+                guard let self else { return }
+                // An empty file tells the watch there is no artwork, so it stops asking for this album.
+                BlobTransfer.send(
+                    jpeg ?? Data(), maxWriteLength: self.link.maxWriteLength, via: { self.link.send($0) },
+                    begin: { .artworkBegin(requestId: requestId, totalBytes: $0) },
+                    chunk: { .artworkChunk(requestId: requestId, offset: $0, data: $1) },
+                    end: { .artworkEnd(requestId: requestId, crc32: $0) }
+                )
+            }
         case .statusRequest, .watchStatus, .healthSyncRequest, .healthAck, .contactsBegin, .contactsChunk,
-             .contactsEnd, .cameraState, .cameraResult:
+             .contactsEnd, .cameraState, .cameraResult, .artworkBegin, .artworkChunk, .artworkEnd:
             break // phone → watch only
         }
     }
@@ -103,7 +115,7 @@ struct WristlinkApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView(app: appDelegate, link: appDelegate.link, ringer: appDelegate.ringer,
-                        health: appDelegate.health, contacts: appDelegate.contacts)
+                        health: appDelegate.health, contacts: appDelegate.contacts, artwork: appDelegate.artwork)
         }
     }
 }

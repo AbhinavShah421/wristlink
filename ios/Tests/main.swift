@@ -29,6 +29,11 @@ let messages: [WireMessage] = [
     .cameraShutter(delaySeconds: 3),
     .cameraResult(ok: false),
     .cameraSwitch,
+    .artworkRequest(requestId: 7, title: "Clair de Lune", artist: "Debussy", album: ""),
+    .artworkRequest(requestId: 8, title: "", artist: "", album: "Ω"),
+    .artworkBegin(requestId: 7, totalBytes: 9_000),
+    .artworkChunk(requestId: 7, offset: 360, data: Data([0xFF, 0xD8])),
+    .artworkEnd(requestId: 7, crc32: 123),
     .healthBatch(epoch: 7, records: [
         HealthRecord(id: 1, type: HealthRecord.heartRate, startEpochSeconds: 1_781_000_000, durationSeconds: 0, value: 72),
         HealthRecord(id: 2, type: HealthRecord.steps, startEpochSeconds: 1_781_000_060, durationSeconds: 60, value: 103),
@@ -75,6 +80,39 @@ check(contactsBlob == Data("Alice Ångström\tmobile\u{1F}+1 555 0100\tHome\u{1F
 check(ContactsCodec.clean("Tab\tName\r\n") == "Tab Name", "clean separators")
 check(CRC32.checksum(Data("123456789".utf8)) == 0xCBF4_3926, "crc32 check value")
 check(CRC32.checksum(Data()) == 0, "crc32 empty")
+
+// Same vector as encodesArtworkRequest() in the Kotlin tests.
+var artworkRequestBytes: [UInt8] = [0x60, 7, 0, 0, 0]
+artworkRequestBytes += Array("Song".utf8) + [0]
+artworkRequestBytes += Array("Artist".utf8) + [0, 0]
+check([UInt8](WireMessage.artworkRequest(requestId: 7, title: "Song", artist: "Artist", album: "").encode())
+      == artworkRequestBytes, "artwork request bytes")
+check(WireMessage.decode(Data([0x60, 7, 0, 0, 0, 0x41, 0, 0x42, 0])) == nil, "artwork request missing a field")
+
+// A blob sent in chunks reassembles exactly, and an empty one is just begin + end.
+let blob = Data((0..<1000).map { UInt8(truncatingIfNeeded: $0 * 7) })
+var sent: [WireMessage] = []
+let ok = BlobTransfer.send(
+    blob, maxWriteLength: 182, via: { sent.append($0); return true },
+    begin: { .artworkBegin(requestId: 1, totalBytes: $0) },
+    chunk: { .artworkChunk(requestId: 1, offset: $0, data: $1) },
+    end: { .artworkEnd(requestId: 1, crc32: $0) }
+)
+var rebuilt = Data()
+for case let .artworkChunk(_, offset, part) in sent {
+    check(Int(offset) == rebuilt.count, "chunk offset")
+    check(WireMessage.artworkChunk(requestId: 1, offset: offset, data: part).encode().count <= 182, "chunk fits")
+    rebuilt.append(part)
+}
+check(ok && rebuilt == blob, "blob reassembles")
+check(sent.first == .artworkBegin(requestId: 1, totalBytes: 1000), "blob begin")
+check(sent.last == .artworkEnd(requestId: 1, crc32: CRC32.checksum(blob)), "blob end")
+sent = []
+BlobTransfer.send(Data(), maxWriteLength: 182, via: { sent.append($0); return true },
+                  begin: { .artworkBegin(requestId: 2, totalBytes: $0) },
+                  chunk: { .artworkChunk(requestId: 2, offset: $0, data: $1) },
+                  end: { .artworkEnd(requestId: 2, crc32: $0) })
+check(sent == [.artworkBegin(requestId: 2, totalBytes: 0), .artworkEnd(requestId: 2, crc32: 0)], "empty blob")
 
 if failures > 0 {
     print("\(failures) check(s) failed")

@@ -6,6 +6,7 @@ struct ContentView: View {
     @ObservedObject var ringer: PhoneRinger
     @ObservedObject var health: HealthSync
     @ObservedObject var contacts: ContactsSync
+    @ObservedObject var artwork: ArtworkProvider
     @State private var showCamera = false
     @Environment(\.scenePhase) private var scenePhase
 
@@ -80,6 +81,14 @@ struct ContentView: View {
                     Text("Contacts")
                 } footer: {
                     Text("Names and phone numbers only. Turning this off removes them from the watch.")
+                }
+
+                Section {
+                    Toggle("Album art on watch", isOn: $artwork.isEnabled)
+                } header: {
+                    Text("Music")
+                } footer: {
+                    Text("Looks up the cover of what's playing in Apple's iTunes catalogue, by song, artist and album name. Those names are sent to Apple; podcasts and some songs may show no art or the wrong art.")
                 }
 
                 Section {
